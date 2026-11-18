@@ -35,8 +35,8 @@ import com.kitchensync360.app.ui.theme.KsTextSecondary
 import com.kitchensync360.app.ui.theme.KsTextPrimary
 
 /**
- * Demo builds only: shows the real Wear OS [WatchScreen] inside a round watch frame on the phone,
- * for demos where the client has no watch yet. It shares the phone's live data, so acknowledging or
+ * Waiter screen, all builds: shows the real Wear OS [WatchScreen] inside a round watch frame on the phone,
+ * for waiters (or clients) who don't have a watch yet. It shares the phone's live data, so acknowledging or
  * picking up here does the same as on a real watch. Sign Out on the preview just closes it, so it
  * never signs the phone out.
  */

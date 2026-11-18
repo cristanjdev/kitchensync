@@ -82,7 +82,7 @@ fun WaiterScreen(
     onMarkPickedUp: (orderId: String) -> Unit,
     onRequestNotificationPermission: () -> Unit,
     modifier: Modifier = Modifier,
-    /** Demo builds only: opens the on-phone watch preview. Null hides the button. */
+    /** Opens the on-phone watch preview (for waiters without a Wear OS watch). Null hides the button. */
     onOpenWatchPreview: (() -> Unit)? = null
 ) {
     var selectedFilter by remember { mutableStateOf(WaiterQueueFilter.PICKUP_QUEUE) }
@@ -166,7 +166,7 @@ fun WaiterScreen(
                     )
                 }
                 // No staff header buttons: the floating refresh button already syncs.
-                // Demo builds get a Watch Preview for clients without a watch.
+                // Watch Preview shows the Wear OS screen on the phone for waiters without a watch.
                 if (onOpenWatchPreview != null) {
                     PlainOutlineButton(
                         text = "Watch Preview",

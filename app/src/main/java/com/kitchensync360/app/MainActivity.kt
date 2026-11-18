@@ -266,11 +266,8 @@ private fun KitchenSyncAppRoot(
                             },
                             onRequestNotificationPermission = openNotificationPermissionOrSettings,
                             modifier = Modifier.weight(1f),
-                            onOpenWatchPreview = if (BuildConfig.DEMO_TOOLS) {
-                                { showWatchPreview = true }
-                            } else {
-                                null
-                            }
+                            // All builds: lets waiters without a Wear OS watch see the watch screen.
+                            onOpenWatchPreview = { showWatchPreview = true }
                         )
                     }
                 }
@@ -283,7 +280,7 @@ private fun KitchenSyncAppRoot(
         }
     }
 
-    if (showWatchPreview && BuildConfig.DEMO_TOOLS && snapshot.currentUser != null) {
+    if (showWatchPreview && snapshot.currentUser?.appRole == AppRole.WAITER) {
         WatchPreviewDialog(
             snapshot = snapshot,
             onAcknowledgeOrder = { orderId -> repository.acknowledgeOrder(orderId) },
