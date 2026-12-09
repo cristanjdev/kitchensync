@@ -3,10 +3,13 @@
 Monitor-size central dashboard for KitchenSync 360. It uses the same Supabase project, accounts, RLS policies and role-checked RPCs as the Android app. No backend changes are needed.
 
 - Four live columns: Preparing, Ready, Acknowledged, Picked Up (last 12)
-- Grill / Fryer / Pastry progress per order, with "Not required" for unused stations
+- Grill / Fryer / Pastry / Bar progress per order (only the stations the order needs)
+- Prices, order totals, allergy alerts, waiting-time tracker and estimated ready time on each order
 - Red warning for ready orders unacknowledged for 30 seconds (`src/menu.ts`)
-- Controller account: create orders (retry-safe) and cancel before pickup
-- Kitchen or waiter accounts: view only
+- Controller account: create orders (retry-safe, with guest allergies) and cancel before pickup
+- Controller sections: Reservations, Sales (daily/weekly/monthly reports, items sold), Inventory (low-stock alert, restock, counts) and Menu & Prices
+- Kitchen account: Station Display, one monitor per station (Grill, Fryer, Pastry, Bar) with Pending / Preparing / Ready to Serve buttons and allergy alerts; each screen remembers its station
+- Waiter account: Acknowledge and Mark Picked Up on ready orders
 - Full-screen button for a wall monitor or TV
 
 ## Live updates (no refresh needed)
@@ -30,7 +33,7 @@ npm run build                   # type-check + production build into dist/
 
 ## Backend check
 
-After applying the schema, `upgrade-order-safety.sql` and `seed.sql`:
+After applying the schema, `upgrade-order-safety.sql`, `seed.sql` and the revisions migration:
 
 ```powershell
 npm run check:realtime

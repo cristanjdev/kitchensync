@@ -1,6 +1,6 @@
 # KitchenSync 360
 
-Android presentation prototype with a central controller dashboard, three preset kitchen stations (`Grill`, `Fryer`, `Pastry`), Supabase cloud synchronization, and Wear OS watch notification acknowledgment.
+Android presentation prototype with a central controller dashboard, four preset stations (`Grill`, `Fryer`, `Pastry`, `Bar`), Supabase cloud synchronization, and Wear OS watch notification acknowledgment.
 
 Development budget: PHP 3,500. Devices and internet are client-provided.
 
@@ -11,6 +11,7 @@ Development budget: PHP 3,500. Devices and internet are client-provided.
 - [Setup, Cloud Ownership & Wear OS Guide](docs/setup-and-cloud-guide.md)
 - [Live Presentation Script & Walkthrough](docs/presentation-script.md)
 - [Supabase Schema, RLS & Atomic RPC Migration](supabase/migrations/20261116000000_kitchensync360_schema.sql)
+- [Revisions migration: prices, Bar station, allergies, wait times, inventory, reservations, sales](supabase/migrations/20261208000000_revisions.sql)
 - [Supabase Demo Accounts & Seed Data](supabase/seed.sql)
 - [Original manuscript](references/manuscript%20pitching%2001.docx)
 - [Product illustration](references/product-overview.png)
@@ -18,15 +19,25 @@ Development budget: PHP 3,500. Devices and internet are client-provided.
 
 ## Verification status
 
-See [acceptance status](docs/acceptance-status.md) for checks passed and outstanding cloud/device verification. Run the schema migration, then `supabase/upgrade-order-safety.sql`, then (for a fresh project) `supabase/seed.sql`. Each screen header shows whether the app is on Supabase Cloud or the single-device demo engine.
+See [acceptance status](docs/acceptance-status.md) for checks passed and outstanding cloud/device verification. Run the schema migration, then `supabase/upgrade-order-safety.sql`, then (for a fresh project) `supabase/seed.sql`, then `supabase/migrations/20261208000000_revisions.sql`. Optionally run `supabase/demo-sales-history.sql` for about 45 days of sample sales; remove it with `delete from public.orders where request_items @> '{"demo_history": true}';`. Each screen header shows whether the app is on Supabase Cloud or the single-device demo engine.
 
 ## Preset Demo Accounts
 
 | Role | Email | Password | Mode |
 | :--- | :--- | :--- | :--- |
 | **Controller** | `controller@kitchensync360.com` | *(demo password)* | Central Dashboard |
-| **Kitchen** | `kitchen@kitchensync360.com` | *(demo password)* | Grill, Fryer, and Pastry Stations |
+| **Kitchen** | `kitchen@kitchensync360.com` | *(demo password)* | Grill, Fryer, Pastry, and Bar Stations |
 | **Waiter** | `waiter@kitchensync360.com` | *(demo password)* | Waiter Queue & Wear OS Watch Bridge |
+
+## Client Revisions (December 2026)
+
+- **Prices** on every food and drink (₱), set from the database; order totals on every card.
+- **Bar Station** for beverages.
+- **Allergies** recorded when taking an order (nine common allergens plus free text) and shown as a red **ALLERGY ALERT** on kitchen, controller and waiter screens.
+- **Kitchen status buttons**: Pending, Preparing, Ready to Serve per station, on the phone and on the web Station Display (one monitor per station). When every station is Ready to Serve, the order turns Ready and the waiter is notified.
+- **Waiting-time tracker**: estimated ready time, plus time spent Pending, Preparing and Waiting to Serve.
+- **Inventory**: ingredients and recipes; each order deducts stock, cancellations before cooking return it, and out-of-stock items cannot be ordered. Low stock shows as a badge on the web dashboard's Inventory tab (Controller).
+- **Web dashboard only (Controller)**: Reservations, Sales (daily/weekly/monthly revenue and transactions, items sold with best and least sellers), Inventory (restock and counts) and Menu & Prices.
 
 ## Building & Installing the APK
 
