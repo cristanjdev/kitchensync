@@ -5,6 +5,10 @@
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.VIBRATE" />
+    <!-- LiveAlertService: keeps waiter alerts coming with the app closed or the screen off -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
 
     <application
         android:allowBackup="true"
@@ -32,6 +36,15 @@
                 <action android:name="com.kitchensync360.app.ACTION_ACKNOWLEDGE_ORDER" />
             </intent-filter>
         </receiver>
+
+        <service
+            android:name=".notification.LiveAlertService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Keeps a restaurant waiter's live order connection open so order-ready alerts arrive while the app is closed." />
+        </service>
 
     </application>
 

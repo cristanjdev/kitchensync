@@ -39,6 +39,14 @@ See [acceptance status](docs/acceptance-status.md) for checks passed and outstan
 - **Inventory**: ingredients and recipes; each order deducts stock, cancellations before cooking return it, and out-of-stock items cannot be ordered. Low stock shows as a badge on the web dashboard's Inventory tab (Controller).
 - **Web dashboard only (Controller)**: Reservations, Sales (daily/weekly/monthly revenue and transactions, items sold with best and least sellers), Inventory (restock and counts) and Menu & Prices.
 
+## Waiter Alerts With the App Closed (v1.2.0)
+
+On a waiter's phone, a background service keeps the live order connection open while the waiter is signed in, so ready-order alerts still arrive with the app closed or the screen off. It shows an ongoing **Order Alerts On** notification, which changes to **Not Receiving Alerts** if the session expires, and it stops when the waiter signs out. Watches don't run it.
+
+- Allow notifications for KitchenSync 360 when asked.
+- On phones with strict battery savers (Xiaomi, Huawei, Oppo, Vivo, some Samsung settings), set the app's battery use to **Unrestricted** or **No restrictions**, or the phone may still close it.
+- Force-stopping the app or restarting the phone ends alerts until the app is opened again.
+
 ## Building & Installing the APK
 
 ```powershell

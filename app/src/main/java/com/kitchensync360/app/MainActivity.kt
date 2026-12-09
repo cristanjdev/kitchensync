@@ -61,6 +61,7 @@ import com.kitchensync360.app.model.PresetAccounts
 import com.kitchensync360.app.model.PresetDemoAccount
 import com.kitchensync360.app.model.SyncStatus
 import com.kitchensync360.app.model.UNACKNOWLEDGED_TIMEOUT_SECONDS
+import com.kitchensync360.app.notification.LiveAlertService
 import com.kitchensync360.app.ui.components.ConfirmMetaCell
 import com.kitchensync360.app.ui.components.ConfirmNoticeBlock
 import com.kitchensync360.app.ui.components.ConfirmSummaryCard
@@ -189,6 +190,17 @@ private fun KitchenSyncAppRoot(
             onDismissBanner = { repository.clearBanner() }
         )
         return
+    }
+
+    // Phones only: while a waiter is signed in, a foreground service keeps the live connection
+    // open so order alerts keep coming with the app closed or the screen off.
+    val keepAlertsInBackground = LiveAlertService.shouldRun(snapshot)
+    LaunchedEffect(keepAlertsInBackground) {
+        if (keepAlertsInBackground) {
+            LiveAlertService.start(context.applicationContext)
+        } else {
+            LiveAlertService.stop(context.applicationContext)
+        }
     }
 
     Box(
