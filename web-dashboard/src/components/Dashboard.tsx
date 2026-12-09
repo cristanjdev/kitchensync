@@ -127,7 +127,9 @@ export function Dashboard({ profile }: { profile: Profile }) {
   const handleSignOut = async () => {
     setSigningOut(true);
     setSignOutError(null);
-    const { error } = await supabase.auth.signOut();
+    // This browser only. The default ('global') also ends the account's sessions on every
+    // other screen, phone and watch, which then silently stop receiving orders.
+    const { error } = await supabase.auth.signOut({ scope: 'local' });
     setSigningOut(false);
     if (error) {
       setSignOutError(errorMessage(error));

@@ -88,7 +88,7 @@ export function App() {
         {profileState.kind === 'error' ? (
           <>
             <p className="auth-error small">{profileState.message}</p>
-            <button className="btn full auth-submit" onClick={() => void supabase.auth.signOut()}>
+            <button className="btn full auth-submit" onClick={() => void supabase.auth.signOut({ scope: 'local' })}>
               Sign Out
             </button>
           </>

@@ -63,6 +63,11 @@ data class RepositorySnapshot(
     val failedWriteByOrderId: Map<String, String> = emptyMap(),
     val bannerMessage: String? = null,
     val bannerIsError: Boolean = false,
+    /**
+     * The server rejected this device's sign-in (expired or revoked session). Live updates and
+     * order alerts have stopped until the user signs in again; a successful sync clears it.
+     */
+    val sessionExpired: Boolean = false,
     val notificationPermissionGranted: Boolean = true,
     val notificationsEnabledOnDevice: Boolean = true,
     val phase1WatchStatus: String? = null,
@@ -284,7 +289,8 @@ class KitchenSyncRepository private constructor(
                             currentUser = profile,
                             syncStatus = SyncStatus.CONNECTED,
                             bannerMessage = null,
-                            bannerIsError = false
+                            bannerIsError = false,
+                            sessionExpired = false
                         )
                     }
                     startCloudSync()
@@ -369,7 +375,8 @@ class KitchenSyncRepository private constructor(
             it.copy(
                 currentUser = null,
                 bannerMessage = null,
-                bannerIsError = false
+                bannerIsError = false,
+                sessionExpired = false
             )
         }
     }
@@ -484,28 +491,33 @@ class KitchenSyncRepository private constructor(
                 it.copy(
                     orders = combined,
                     syncStatus = SyncStatus.CONNECTED,
-                    lastSyncedAtEpochMillis = System.currentTimeMillis()
+                    lastSyncedAtEpochMillis = System.currentTimeMillis(),
+                    sessionExpired = false
                 )
             }
             reconcileNotificationsIfNeeded(combined, _state.value.currentUser)
         }.onFailure { error ->
+            // A later request already succeeded: this failure is stale.
+            if (synchronized(snapshotApplyLock) { requestSeq < lastAppliedSnapshotSeq }) return
             val raw = error.message.orEmpty()
             android.util.Log.w("KitchenSync360", "Cloud snapshot failed: ${error.javaClass.simpleName}: ${raw.take(300)}")
-            val friendlyMessage = when {
-                raw.contains("JWT", ignoreCase = true) ||
-                    raw.contains("expired", ignoreCase = true) ||
-                    raw.contains("refresh token", ignoreCase = true) ||
-                    raw.contains("refresh_token", ignoreCase = true) ||
-                    raw.contains("401") ->
-                    "Session expired — tap Sync or sign in again to resume live updates."
-                else ->
-                    "Connection interrupted — retrying automatically."
+            val authFailure = raw.contains("JWT", ignoreCase = true) ||
+                raw.contains("expired", ignoreCase = true) ||
+                raw.contains("refresh token", ignoreCase = true) ||
+                raw.contains("refresh_token", ignoreCase = true) ||
+                raw.contains("401")
+            val friendlyMessage = if (authFailure) {
+                "Session expired — tap Sync or sign in again to resume live updates."
+            } else {
+                "Connection interrupted — retrying automatically."
             }
             _state.update {
                 it.copy(
                     syncStatus = SyncStatus.RECONNECTING,
                     bannerMessage = friendlyMessage,
-                    bannerIsError = true
+                    bannerIsError = true,
+                    // A network error while expired doesn't mean the session came back.
+                    sessionExpired = it.sessionExpired || authFailure
                 )
             }
         }

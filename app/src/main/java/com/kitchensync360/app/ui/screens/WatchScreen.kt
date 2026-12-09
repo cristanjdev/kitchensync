@@ -35,6 +35,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.NotificationsOff
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.Icon
@@ -207,7 +208,10 @@ fun WatchScreen(
                     )
 
                 // Pages: each ready order (or one "All clear" page), then a single Settings page.
-                val empty = queue.isEmpty()
+                // An expired session replaces the queue with one "Not Receiving Alerts" page: the
+                // last orders seen are no longer live, and nothing tapped on them could be saved.
+                val expired = snapshot.sessionExpired
+                val empty = expired || queue.isEmpty()
                 val contentPages = if (empty) 1 else queue.size
                 val settingsPage = contentPages
                 val pagerState = rememberPagerState(pageCount = { contentPages + 1 })
@@ -221,6 +225,13 @@ fun WatchScreen(
                             banner = banner,
                             onDismissBanner = onDismissBanner,
                             onRefresh = onRefresh,
+                            onSignOut = onSignOut
+                        )
+
+                        expired -> SessionExpiredPage(
+                            scale = scale,
+                            signingIn = snapshot.syncStatus == SyncStatus.SYNCING,
+                            onSignIn = onSignInAsWaiter,
                             onSignOut = onSignOut
                         )
 
@@ -636,6 +647,68 @@ private fun AllClearPage(
                 tint = KsTextSecondary,
                 modifier = Modifier.size(scale.dp(18f))
             )
+        }
+    }
+}
+
+/**
+ * Shown instead of the queue when the server has rejected this watch's sign-in. A quiet
+ * "All Clear" would be wrong here: no new orders can arrive, so the page is loud (pulsing
+ * red ring) and puts the fix on the one button.
+ */
+@Composable
+private fun SessionExpiredPage(
+    scale: WatchScale,
+    signingIn: Boolean,
+    /** Null in release builds and the phone's preview: the watch has no one-tap sign-in there. */
+    onSignIn: (() -> Unit)?,
+    onSignOut: () -> Unit
+) {
+    Box(modifier = Modifier.fillMaxSize()) {
+        EdgeRing(scale, RedAccent, pulse = true)
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = scale.dp(24f)),
+            verticalArrangement = Arrangement.Center,
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.NotificationsOff,
+                contentDescription = null,
+                tint = KsRedText,
+                modifier = Modifier.size(scale.dp(28f))
+            )
+            Spacer(modifier = Modifier.height(scale.dp(6f)))
+            Text(
+                text = "Not Receiving Alerts",
+                color = KsTextPrimary,
+                fontSize = scale.sp(18f),
+                lineHeight = scale.sp(21f),
+                fontWeight = FontWeight.SemiBold,
+                textAlign = TextAlign.Center,
+                maxLines = 2
+            )
+            Spacer(modifier = Modifier.height(scale.dp(3f)))
+            Text(
+                text = "Session Expired",
+                color = KsRedText,
+                fontSize = scale.sp(12f),
+                maxLines = 1
+            )
+            Spacer(modifier = Modifier.height(scale.dp(12f)))
+            if (onSignIn != null) {
+                PillButton(
+                    text = if (signingIn) "Signing In…" else "Sign In Again",
+                    accent = GreenAccent,
+                    width = scale.side * 0.56f,
+                    scale = scale,
+                    enabled = !signingIn,
+                    onClick = onSignIn
+                )
+            } else {
+                PillButton("Sign Out", NeutralAccent, scale.buttonWidth, scale, subtle = true, onClick = onSignOut)
+            }
         }
     }
 }
