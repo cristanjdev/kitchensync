@@ -1,20 +1,22 @@
 import type { Order, Station } from '../types';
-import { STATIONS, UNACKNOWLEDGED_TIMEOUT_SECONDS } from '../menu';
-import { elapsedSeconds, formatClock, formatDuration, orderLabel, toMillis } from '../time';
+import { ALLERGEN_LABEL, STATIONS, STATION_LABEL, UNACKNOWLEDGED_TIMEOUT_SECONDS, formatPeso } from '../menu';
+import {
+  elapsedSeconds,
+  estimateText,
+  formatClock,
+  formatDuration,
+  orderLabel,
+  orderPhases,
+  toMillis,
+} from '../time';
 
 type StationState = 'not_required' | 'pending' | 'preparing' | 'ready';
 
 const STATION_STATE_LABEL: Record<StationState, string> = {
   not_required: 'Not Required',
   pending: 'Pending',
-  preparing: 'Cooking',
+  preparing: 'Preparing',
   ready: 'Ready',
-};
-
-const STATION_TITLE: Record<Station, string> = {
-  grill: 'Grill',
-  fryer: 'Fryer',
-  pastry: 'Pastry',
 };
 
 function stationState(order: Order, station: Station): StationState {
@@ -25,6 +27,13 @@ function stationState(order: Order, station: Station): StationState {
   return 'pending';
 }
 
+/** "Peanuts · Dairy · No pork" or null when the guest declared no allergies. */
+export function allergySummary(order: Pick<Order, 'allergens' | 'allergy_notes'>): string | null {
+  const parts = [...(order.allergens ?? []).map((a) => ALLERGEN_LABEL[a] ?? a)];
+  if (order.allergy_notes?.trim()) parts.push(order.allergy_notes.trim());
+  return parts.length > 0 ? parts.join(' · ') : null;
+}
+
 interface Props {
   order: Order;
   now: number;
@@ -32,14 +41,20 @@ interface Props {
   pending: boolean;
   error?: string;
   onCancel: () => void;
+  /** Waiter accounts: the next step for this order (Acknowledge / Mark Picked Up). */
+  waiterAction?: { label: string; busyLabel: string; tone: 'primary' | 'blue'; onClick: () => void };
 }
 
-export function OrderCard({ order, now, canControl, pending, error, onCancel }: Props) {
+export function OrderCard({ order, now, canControl, pending, error, onCancel, waiterAction }: Props) {
   const readyFor = elapsedSeconds(order.ready_at, now);
   const overdue = order.status === 'ready' && readyFor >= UNACKNOWLEDGED_TIMEOUT_SECONDS;
   const cancellable =
     canControl &&
     (order.status === 'preparing' || order.status === 'ready' || order.status === 'acknowledged');
+  const allergies = allergySummary(order);
+  const phases = orderPhases(order, now);
+  const estimate = estimateText(order, now);
+  const requiredStations = STATIONS.filter((s) => stationState(order, s.id) !== 'not_required');
 
   let timingBadgeText: string;
   switch (order.status) {
@@ -47,15 +62,12 @@ export function OrderCard({ order, now, canControl, pending, error, onCancel }: 
       timingBadgeText = formatDuration(elapsedSeconds(order.created_at, now));
       break;
     case 'ready':
-      timingBadgeText = overdue
-        ? `Overdue · ${formatDuration(readyFor)}`
-        : `Ready ${readyFor}s`;
+      timingBadgeText = overdue ? `Overdue · ${formatDuration(readyFor)}` : `Ready ${readyFor}s`;
       break;
     case 'acknowledged': {
       const ready = toMillis(order.ready_at);
       const acked = toMillis(order.acknowledged_at);
-      const took =
-        ready !== null && acked !== null ? Math.max(0, Math.round((acked - ready) / 1000)) : null;
+      const took = ready !== null && acked !== null ? Math.max(0, Math.round((acked - ready) / 1000)) : null;
       timingBadgeText = took !== null ? `Ack in ${formatDuration(took)}` : 'Acknowledged';
       break;
     }
@@ -67,7 +79,9 @@ export function OrderCard({ order, now, canControl, pending, error, onCancel }: 
   }
 
   return (
-    <article className={`card card-${order.status}${overdue ? ' overdue' : ''}`}>
+    <article
+      id={`order-card-${order.id}`}
+      className={`card card-${order.status}${overdue ? ' overdue' : ''}${allergies ? ' has-allergy' : ''}`}>
       <div className="card-head">
         <div className="card-head-left">
           <span className="table-no">Table {order.table_number}</span>
@@ -76,10 +90,18 @@ export function OrderCard({ order, now, canControl, pending, error, onCancel }: 
         {timingBadgeText && <span className="timing-badge">{timingBadgeText}</span>}
       </div>
 
-      {/* 3-Station Progress Strip (only needed while active; picked_up orders are already complete) */}
-      {order.status !== 'picked_up' && (
-        <div className="stations">
-          {STATIONS.map((station) => {
+      {allergies && (
+        <div className="allergy-alert" role="note">
+          <strong>Allergy Alert</strong>
+          <span>{allergies}</span>
+        </div>
+      )}
+
+      {order.status !== 'picked_up' && requiredStations.length > 0 && (
+        <div
+          className={`stations${requiredStations.length === 1 ? ' single' : ''}`}
+          style={{ gridTemplateColumns: `repeat(${requiredStations.length}, minmax(0, 1fr))` }}>
+          {requiredStations.map((station) => {
             const state = stationState(order, station.id);
             return (
               <div key={station.id} className={`station state-${state}`}>
@@ -95,39 +117,66 @@ export function OrderCard({ order, now, canControl, pending, error, onCancel }: 
         {order.order_items.map((item) => {
           const showLiveItemStatus = order.status === 'preparing';
           return (
-            <li key={item.id} className="item">
+            <li key={item.id} className="item item-priced">
               <span className="qty">{item.quantity}×</span>
               <span className="label">{item.menu_label}</span>
               {showLiveItemStatus ? (
                 <span className={`item-meta ${item.status}`}>
-                  {item.status === 'ready'
-                    ? 'Ready'
-                    : item.status === 'preparing'
-                      ? 'Cooking'
-                      : 'Pending'}
+                  {item.status === 'ready' ? 'Ready' : item.status === 'preparing' ? 'Preparing' : 'Pending'}
                 </span>
               ) : (
-                <span className="item-meta">{STATION_TITLE[item.station]}</span>
+                <span className="item-meta">{STATION_LABEL[item.station] ?? item.station}</span>
               )}
+              <span className="item-price">{formatPeso(Number(item.unit_price) * item.quantity)}</span>
             </li>
           );
         })}
       </ul>
 
+      <div className="wait-tracker" aria-label="Waiting time">
+        {phases.map((phase) => (
+          <span key={phase.key} className={`wait-phase wait-${phase.key}${phase.active ? ' active' : ''}`}>
+            <span className="wait-phase-label">{phase.label}</span>
+            <span className="wait-phase-time">{formatDuration(phase.seconds)}</span>
+          </span>
+        ))}
+        {estimate?.label && (
+          <span className={`wait-phase wait-estimate-box${estimate.late ? ' late' : ''}`}>
+            <span className="wait-phase-label" title={estimate.label}>
+              <span className="est-label-full">{estimate.label}</span>
+              <span className="est-label-short">{estimate.shortLabel}</span>
+            </span>
+            <span className="wait-phase-time">{estimate.value}</span>
+          </span>
+        )}
+      </div>
+      {estimate && !estimate.label && (
+        <p className={`wait-estimate${estimate.late ? ' late' : ''}`}>{estimate.text}</p>
+      )}
+
       {error && <p className="error-text small">{error}</p>}
 
-      {cancellable && (
-        <div className="card-footer">
-          <button
-            type="button"
-            className="btn ghost-danger small-btn"
-            onClick={onCancel}
-            disabled={pending}
-          >
+      <div className="card-total">
+        {cancellable && (
+          <button type="button" className="btn ghost-danger small-btn" onClick={onCancel} disabled={pending}>
             {pending ? 'Canceling…' : 'Cancel Order'}
           </button>
-        </div>
-      )}
+        )}
+        {waiterAction && (
+          <button
+            type="button"
+            className={`btn waiter-action-btn ${waiterAction.tone === 'primary' ? 'primary' : 'waiter-action-blue'}`}
+            onClick={waiterAction.onClick}
+            disabled={pending}
+          >
+            {pending ? waiterAction.busyLabel : waiterAction.label}
+          </button>
+        )}
+        <span className="card-total-amount">
+          <span>Total</span>
+          <strong>{formatPeso(order.total_amount)}</strong>
+        </span>
+      </div>
     </article>
   );
 }

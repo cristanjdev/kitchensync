@@ -1,0 +1,2860 @@
+/* KitchenSync 360 — revisions: prices, allergy alerts, waiting-time tracker, management sections.
+   Uses the tokens from styles.css; kept separate so the base stylesheet stays untouched. */
+
+/* ---------- Shared bits ---------- */
+.strong {
+  font-weight: 600;
+  color: var(--text);
+}
+
+.text-strong {
+  color: var(--text);
+}
+
+.tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+.field textarea,
+.field select {
+  font: inherit;
+  font-size: 0.92rem;
+  color: var(--text);
+  background: var(--bg);
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  padding: 0.5rem 0.7rem;
+  resize: vertical;
+}
+
+.field textarea:focus-visible,
+.field select:focus-visible,
+.mgmt-input:focus-visible,
+textarea:focus-visible {
+  outline: 2px solid var(--green-text);
+  outline-offset: 2px;
+}
+
+/* ---------- Allergy alert (order ticket, cancel dialog, order modal rail) ---------- */
+.allergy-alert {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  gap: 0.22rem;
+  padding: 0.58rem 0.85rem;
+  border-radius: 8px;
+  background: linear-gradient(180deg, rgba(220, 38, 38, 0.16) 0%, rgba(220, 38, 38, 0.08) 100%);
+  border: 1px solid var(--red-border);
+  font-size: 0.86rem;
+  color: var(--text);
+}
+
+.allergy-alert strong {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.3rem;
+  color: var(--red-text);
+  font-size: 0.72rem;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  line-height: 1.2;
+}
+
+.allergy-alert strong::before {
+  content: '⚠';
+  font-size: 0.82rem;
+  line-height: 1;
+}
+
+.allergy-alert span {
+  font-weight: 600;
+  color: var(--text);
+  line-height: 1.35;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+
+.allergy-alert.compact {
+  font-size: 0.82rem;
+  padding: 0.45rem 0.7rem;
+  gap: 0.18rem;
+}
+
+.card.has-allergy {
+  border-color: var(--red-border);
+}
+
+/* ---------- Order modal: prices, stock, allergies ---------- */
+.menu-grid.menu-grid-4 {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.dish-price {
+  font-size: 0.82rem;
+  font-weight: 700;
+  color: var(--green-text);
+  font-variant-numeric: tabular-nums;
+}
+
+.touch-dish-hint.hint-warn {
+  color: var(--amber-text);
+  font-weight: 600;
+}
+
+.touch-dish-hint.hint-out {
+  color: var(--red-text);
+  font-weight: 600;
+}
+
+.menu-item.touch-dish-card.blocked {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+.menu-item.touch-dish-card.blocked:hover {
+  border-color: var(--border);
+}
+
+.stepper-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+.order-allergy-section {
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 0.7rem;
+}
+
+.allergen-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+
+.allergen-chip {
+  font: inherit;
+  font-size: 0.85rem;
+  font-weight: 600;
+  min-height: 2.35rem;
+  padding: 0 0.85rem;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface-2);
+  color: var(--text-2);
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+}
+
+.allergen-chip:hover {
+  color: var(--text);
+  border-color: var(--text-2);
+}
+
+.allergen-chip.active {
+  background: var(--red-subtle);
+  border-color: var(--red);
+  color: var(--red-text);
+}
+
+.allergen-chip.active::before {
+  content: '✓ ';
+}
+
+.allergen-chip:focus-visible {
+  outline: 2px solid var(--green-text);
+  outline-offset: 2px;
+}
+
+.order-ticket-row-total {
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
+.order-ticket-total {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  padding: 0.55rem 0.1rem 0;
+  border-top: 1px solid var(--border);
+  font-size: 0.9rem;
+  color: var(--text-2);
+}
+
+.order-ticket-total strong {
+  font-size: 1.25rem;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---------- Order card: prices, waiting-time tracker, total ---------- */
+.item.item-priced {
+  grid-template-columns: 1.9rem 1fr auto auto;
+}
+
+.item-price {
+  font-size: 0.8rem;
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+  min-width: 4.6rem;
+  text-align: right;
+}
+
+.wait-tracker {
+  display: flex;
+  flex-wrap: nowrap;
+  gap: 0.3rem;
+}
+
+.wait-phase {
+  display: inline-flex;
+  flex-direction: column;
+  /* Size to the label so "Waiting to Serve" never spills out; chips wrap on narrow cards. */
+  flex: 1 1 auto;
+  min-width: fit-content;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  padding: 0.28rem 0.45rem;
+  border-radius: 5px;
+  background: var(--bg);
+  border: 1px solid transparent;
+}
+
+.wait-phase-label {
+  font-size: 0.66rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.wait-phase-time {
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.wait-phase.active {
+  border-color: var(--border-strong);
+}
+
+.wait-phase.active .wait-phase-time {
+  color: var(--text);
+}
+
+.wait-phase.wait-pending.active .wait-phase-label {
+  color: var(--text-2);
+}
+
+.wait-phase.wait-preparing.active {
+  border-color: var(--amber-border);
+}
+
+.wait-phase.wait-preparing.active .wait-phase-label {
+  color: var(--amber-text);
+}
+
+.wait-phase.wait-serving.active {
+  border-color: var(--green-border);
+}
+
+.wait-phase.wait-serving.active .wait-phase-label {
+  color: var(--green-text);
+}
+
+/* Estimated ready time, in the same row as the waiting-time boxes while cooking. */
+.wait-phase.wait-estimate-box {
+  border-style: dashed;
+  border-color: var(--border-strong);
+  /* On narrow cards the label wraps inside the box, so the row stays on one line. */
+  min-width: min-content;
+}
+
+.wait-phase.wait-estimate-box .wait-phase-label {
+  white-space: nowrap;
+}
+
+/* The estimate box always shows two lines: label, then time left/late. The row measures its own
+   width (container query) and switches "Estimated Ready at 12:16 PM" to "Est. Ready 12:16 PM"
+   when the full label would not fit beside the other boxes. */
+.wait-tracker {
+  container: waitrow / inline-size;
+}
+
+.est-label-short {
+  display: none;
+}
+
+@container waitrow (max-width: 360px) {
+  .wait-tracker:has(> :nth-child(3)) .est-label-full {
+    display: none;
+  }
+
+  .wait-tracker:has(> :nth-child(3)) .est-label-short {
+    display: inline;
+  }
+}
+
+@container waitrow (max-width: 255px) {
+  .est-label-full {
+    display: none;
+  }
+
+  .est-label-short {
+    display: inline;
+  }
+}
+
+/* Narrow rows with three boxes: slightly tighter boxes so the short label stays on one line. */
+@container waitrow (max-width: 285px) {
+  .wait-tracker:has(> :nth-child(3)) .wait-phase {
+    padding: 0.26rem 0.3rem;
+  }
+
+  .wait-tracker:has(> :nth-child(3)) .wait-phase-label {
+    font-size: 0.6rem;
+    letter-spacing: 0.02em;
+  }
+
+  .wait-tracker:has(> :nth-child(3)) .wait-phase-time {
+    font-size: 0.76rem;
+  }
+}
+
+/* Extremely narrow rows only: let even the short label wrap rather than overflow. */
+@container waitrow (max-width: 230px) {
+  .wait-tracker:has(> :nth-child(3)) .wait-estimate-box .wait-phase-label {
+    white-space: normal;
+  }
+}
+
+@container waitrow (max-width: 200px) {
+  .wait-estimate-box .wait-phase-label {
+    white-space: normal;
+  }
+}
+
+.wait-phase.wait-estimate-box .wait-phase-time {
+  white-space: nowrap;
+}
+
+.wait-phase.wait-estimate-box .wait-phase-time {
+  color: var(--text);
+}
+
+.wait-phase.wait-estimate-box.late {
+  border-color: var(--red-border, var(--red));
+}
+
+.wait-phase.wait-estimate-box.late .wait-phase-label,
+.wait-phase.wait-estimate-box.late .wait-phase-time {
+  color: var(--red-text);
+}
+
+.wait-estimate {
+  font-size: 0.78rem;
+  font-weight: 500;
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+
+.wait-estimate.late {
+  color: var(--red-text);
+  font-weight: 600;
+}
+
+/* Card footer: Cancel Order on the left, Total on the right, on a darker band that runs to the
+   card's edges (no divider line). Wraps only on very narrow cards. */
+.card-total {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  min-height: 2rem;
+  font-size: 0.8rem;
+  color: var(--muted);
+  margin: auto -0.95rem -0.85rem;
+  padding: 0.55rem 0.95rem;
+  background: rgba(0, 0, 0, 0.24);
+  border-radius: 0 0 5px 5px;
+}
+
+/* Footer band takes the color of the card's column: Preparing amber, Ready green,
+   Acknowledged blue, overdue red; Picked Up stays neutral. */
+.card-preparing .card-total {
+  background: var(--amber-subtle);
+}
+
+.card-ready .card-total {
+  background: var(--green-subtle);
+}
+
+.card-acknowledged .card-total {
+  background: var(--blue-subtle);
+}
+
+.card.overdue .card-total {
+  background: var(--red-subtle);
+}
+
+.card-total-amount {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 0.45rem;
+}
+
+.card-total-amount {
+  margin-left: auto;
+}
+
+/* An order for one station: name and status side by side instead of stacked. */
+.stations.single .station {
+  flex-direction: row;
+  justify-content: center;
+  align-items: baseline;
+  gap: 0.5rem;
+}
+
+.card-total strong {
+  font-size: 0.95rem;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---------- Header: page tabs, clock and actions on one line; board filters below ---------- */
+/* Page tabs: plain labels, the current page in a subtle filled pill. Same height as the buttons. */
+.topbar .topbar-sections {
+  display: flex;
+  align-items: center;
+  gap: 0.2rem;
+  padding: 0;
+  margin: 0;
+  border-bottom: none;
+  background: transparent;
+  min-width: 0;
+  flex: 0 1 auto;
+}
+
+.topbar .topbar-sections .section-tab {
+  height: var(--topbar-control-h);
+  padding: 0 0.75rem;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  font-size: 0.875rem;
+  font-weight: 500;
+  color: var(--text-2);
+  transition: background-color 0.12s ease, color 0.12s ease;
+}
+
+.topbar .topbar-sections .section-tab:hover {
+  color: var(--text);
+  background: var(--surface-2);
+}
+
+.topbar .topbar-sections .section-tab.active {
+  color: var(--text);
+  font-weight: 600;
+  background: var(--surface-2);
+  border-color: var(--border-strong);
+}
+
+.topbar .topbar-sections .section-tab:focus-visible {
+  outline: 2px solid var(--green-text);
+  outline-offset: 1px;
+}
+
+/* Low-stock count on the Inventory tab, styled like the board filter counts. */
+.topbar .topbar-sections .section-tab-alert {
+  min-width: 1.3rem;
+  padding: 0.06rem 0.35rem;
+  border: none;
+  border-radius: 4px;
+  font-size: 0.74rem;
+  font-weight: 700;
+  line-height: 1.1;
+  text-align: center;
+  background: var(--amber-subtle);
+  color: var(--amber-text);
+}
+
+.topbar-title {
+  font-size: 0.95rem;
+  font-weight: 600;
+  color: var(--text);
+  white-space: nowrap;
+}
+
+/* Clock: "Tue, Dec 8 · 2:15 PM", quiet so the page tabs and actions lead. */
+.clock {
+  gap: 0.6rem;
+  font-size: 0.85rem;
+  font-weight: 500;
+}
+
+.clock-date {
+  color: var(--text-2);
+}
+
+/* Full date ("December 8, 2026 Tuesday") on wide screens; short ("Dec 8, 2026 Tue") when space is tight. */
+.clock-date-short {
+  display: none;
+}
+
+@media (max-width: 1240px) {
+  .clock-date-full {
+    display: none;
+  }
+
+  .clock-date-short {
+    display: inline;
+  }
+}
+
+.clock-sep {
+  color: var(--border-strong);
+  margin: 0 0.4rem;
+}
+
+.clock-time .clock-hm {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.board-filter-bar {
+  --topbar-control-h: 2.25rem;
+  padding: 0.5rem 1.25rem;
+  background: var(--bg);
+  border-bottom: 1px solid var(--border);
+  flex-shrink: 0;
+}
+
+@media (max-width: 920px) {
+  .clock-date,
+  .clock-sep {
+    display: none;
+  }
+}
+
+/* Tablets and small laptops: page tabs on their own row, clock and actions on the next. */
+@media (max-width: 1000px) {
+  .topbar {
+    grid-template-columns: 1fr auto;
+  }
+
+  .topbar .topbar-sections {
+    grid-column: 1 / -1;
+    flex-wrap: wrap;
+    overflow-x: visible;
+  }
+
+  .topbar .clock {
+    justify-content: flex-start;
+  }
+}
+
+@media (max-width: 720px) {
+  .board-filter-bar {
+    padding: 0.5rem 1rem;
+  }
+
+  /* Small screens: hide the clock (the device shows the time); a Reconnecting/Offline badge still shows. */
+  .clock-time {
+    display: none;
+  }
+
+  .clock:not(:has(.status-badge)) {
+    display: none;
+  }
+
+  .clock {
+    grid-column: 1 / -1;
+    justify-content: flex-start;
+  }
+}
+
+/* Phones: page tabs in a 3 + 2 grid instead of scrolling sideways. */
+@media (max-width: 560px) {
+  .topbar .topbar-sections {
+    grid-column: 1 / -1;
+    display: grid;
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    gap: 0.25rem;
+  }
+
+  .topbar .topbar-sections .section-tab {
+    grid-column: span 2;
+    justify-content: center;
+    padding: 0 0.4rem;
+    font-size: 0.82rem;
+  }
+
+  .topbar .topbar-sections .section-tab:nth-child(n + 4) {
+    grid-column: span 3;
+  }
+}
+
+/* ---------- Section navigation (controller) ---------- */
+.section-nav {
+  display: flex;
+  gap: 0.25rem;
+  padding: 0 1.25rem;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+  overflow-x: auto;
+  flex-shrink: 0;
+}
+
+.section-tab {
+  font: inherit;
+  font-size: 0.88rem;
+  font-weight: 500;
+  color: var(--text-2);
+  background: transparent;
+  border: none;
+  border-bottom: 2px solid transparent;
+  padding: 0.6rem 0.8rem 0.55rem;
+  cursor: pointer;
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.section-tab:hover {
+  color: var(--text);
+}
+
+.section-tab.active {
+  color: var(--text);
+  font-weight: 600;
+  border-bottom-color: var(--green-text);
+}
+
+.section-tab:focus-visible {
+  outline: 2px solid var(--green-text);
+  outline-offset: -2px;
+}
+
+.section-tab-alert {
+  font-size: 0.72rem;
+  font-weight: 700;
+  padding: 0.05rem 0.4rem;
+  border-radius: 4px;
+  background: var(--amber-subtle);
+  color: var(--amber-text);
+  border: 1px solid var(--amber-border);
+}
+
+/* ---------- Management views ---------- */
+.mgmt-view {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 1.1rem 1.25rem 2.5rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.9rem;
+}
+
+.mgmt-view > * {
+  flex-shrink: 0;
+}
+
+.mgmt-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 1rem;
+  flex-wrap: wrap;
+}
+
+.mgmt-title {
+  font-size: 1.35rem;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  margin-bottom: 0.2rem;
+}
+
+.mgmt-subtitle {
+  font-size: 1.05rem;
+  font-weight: 700;
+  margin-top: 0.6rem;
+}
+
+.mgmt-section-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-end;
+  gap: 1rem;
+}
+
+.mgmt-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+}
+
+.mgmt-toolbar .filter-tabs,
+.mgmt-header .filter-tabs {
+  --topbar-control-h: 2.25rem;
+}
+
+/* On narrow screens, toolbar tab groups wrap inside the row instead of spilling past it. */
+.mgmt-toolbar .filter-tabs,
+.mgmt-header .filter-tabs {
+  flex-shrink: 1;
+  flex-wrap: wrap;
+  max-width: 100%;
+}
+
+@media (max-width: 480px) {
+  .mgmt-toolbar .filter-tab,
+  .mgmt-header .filter-tab {
+    padding: 0 0.4rem;
+    font-size: 0.76rem;
+  }
+
+  /* Show the full low-stock list instead of cutting it off. */
+  .alert-subtitle {
+    white-space: normal;
+  }
+}
+
+.day-picker {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.mgmt-input {
+  font: inherit;
+  font-size: 0.88rem;
+  color: var(--text);
+  background: var(--bg);
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  padding: 0.38rem 0.55rem;
+  color-scheme: dark;
+}
+
+.mgmt-input.num-input {
+  width: 6.5rem;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.mgmt-input.num-input.short {
+  width: 4.2rem;
+}
+
+.mgmt-day-label {
+  font-weight: 600;
+  color: var(--text);
+}
+
+.kpi-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr));
+  gap: 0.6rem;
+}
+
+.kpi {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  padding: 0.75rem 0.9rem;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  min-width: 0;
+}
+
+.kpi-label {
+  font-size: 0.75rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+}
+
+.kpi-value {
+  font-size: 1.45rem;
+  font-weight: 700;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.02em;
+}
+
+.kpi-value.kpi-text {
+  font-size: 1.05rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.kpi-delta {
+  font-size: 0.78rem;
+  font-weight: 600;
+}
+
+.kpi-delta.up {
+  color: var(--green-text);
+}
+
+.kpi-delta.down {
+  color: var(--red-text);
+}
+
+.kpi-delta.flat {
+  color: var(--text-2);
+}
+
+.kpi.kpi-warn {
+  border-color: var(--amber-border);
+}
+
+.kpi.kpi-warn .kpi-value {
+  color: var(--amber-text);
+}
+
+.kpi.kpi-danger {
+  border-color: var(--red-border);
+}
+
+.kpi.kpi-danger .kpi-value {
+  color: var(--red-text);
+}
+
+.mgmt-panel {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 0.35rem 0.9rem 0.7rem;
+  overflow-x: auto;
+}
+
+.mgmt-panel-title {
+  font-size: 0.82rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-2);
+  padding: 0.6rem 0 0.3rem;
+}
+
+.mgmt-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.88rem;
+}
+
+.mgmt-table th {
+  text-align: left;
+  font-size: 0.72rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+  padding: 0.55rem 0.6rem;
+  border-bottom: 1px solid var(--border);
+  white-space: nowrap;
+}
+
+.mgmt-table td {
+  padding: 0.6rem;
+  border-bottom: 1px solid var(--border);
+  vertical-align: middle;
+  color: var(--text-2);
+}
+
+.mgmt-table tbody tr:last-child td {
+  border-bottom: none;
+}
+
+.mgmt-table tbody tr:hover td {
+  background: rgba(255, 255, 255, 0.015);
+}
+
+.mgmt-table.compact td {
+  padding: 0.42rem 0.6rem;
+}
+
+.mgmt-table .num {
+  text-align: right;
+}
+
+.mgmt-table td.neg {
+  color: var(--red-text);
+}
+
+.mgmt-table td.pos {
+  color: var(--green-text);
+}
+
+.mgmt-table .actions-col {
+  text-align: right;
+  width: 1%;
+  white-space: nowrap;
+}
+
+.row-actions {
+  display: inline-flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+/* Alignment: the first column (the row's name or time) stays left; every other column is centered. */
+.mgmt-table th,
+.mgmt-table td,
+.mgmt-table .num,
+.mgmt-table .actions-col {
+  text-align: center;
+}
+
+.mgmt-table th:first-child,
+.mgmt-table td:first-child {
+  text-align: left;
+}
+
+/* Ranked tables start with a # column: center the rank and keep the name column left. */
+.mgmt-table.ranked th:first-child,
+.mgmt-table.ranked td:first-child {
+  text-align: center;
+  width: 3rem;
+}
+
+.mgmt-table.ranked th:nth-child(2),
+.mgmt-table.ranked td:nth-child(2) {
+  text-align: left;
+}
+
+.mgmt-table .row-actions {
+  justify-content: center;
+}
+
+.mgmt-table .stock-cell {
+  align-items: center;
+}
+
+.mgmt-table .mgmt-input.num-input {
+  text-align: center;
+}
+
+.row-muted td {
+  opacity: 0.55;
+}
+
+.notes-cell {
+  max-width: 22rem;
+  font-size: 0.82rem;
+}
+
+.pill {
+  display: inline-flex;
+  align-items: center;
+  font-size: 0.74rem;
+  font-weight: 600;
+  padding: 0.12rem 0.5rem;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface-2);
+  color: var(--text-2);
+  white-space: nowrap;
+  margin-left: 0;
+}
+
+.strong + .pill {
+  margin-left: 0.5rem;
+}
+
+.pill-booked {
+  color: var(--blue-text);
+  background: var(--blue-subtle);
+  border-color: var(--blue-border);
+}
+
+.pill-seated,
+.pill-stock-ok,
+.pill-best {
+  color: var(--green-text);
+  background: var(--green-subtle);
+  border-color: var(--green-border);
+}
+
+.pill-stock-low,
+.pill-least {
+  color: var(--amber-text);
+  background: var(--amber-subtle);
+  border-color: var(--amber-border);
+}
+
+.pill-canceled,
+.pill-no_show,
+.pill-stock-out {
+  color: var(--red-text);
+  background: var(--red-subtle);
+  border-color: var(--red-border);
+}
+
+/* Inventory */
+.stock-alert {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  gap: 0.22rem;
+  padding: 0.65rem 1rem;
+  border-radius: 8px;
+  border: 1px solid var(--amber-border);
+  background: linear-gradient(180deg, rgba(217, 119, 6, 0.16) 0%, rgba(217, 119, 6, 0.08) 100%);
+  font-size: 0.85rem;
+  color: var(--text);
+}
+
+.stock-alert strong {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.3rem;
+  color: var(--amber-text);
+  font-size: 0.74rem;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  line-height: 1.2;
+}
+
+.stock-alert strong::before {
+  content: '⚠';
+  font-size: 0.82rem;
+  line-height: 1;
+}
+
+.stock-alert span {
+  font-weight: 500;
+  line-height: 1.4;
+  text-align: center;
+}
+
+.stock-cell {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 0.25rem;
+}
+
+.stock-amount {
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+}
+
+.stock-amount.stock-low {
+  color: var(--amber-text);
+}
+
+.stock-amount.stock-out {
+  color: var(--red-text);
+}
+
+.stock-meter {
+  display: block;
+  width: 6rem;
+  height: 4px;
+  border-radius: 999px;
+  background: var(--surface-3);
+  overflow: hidden;
+}
+
+.stock-meter-fill {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: var(--green);
+}
+
+.stock-meter-fill.stock-low {
+  background: var(--amber);
+}
+
+.stock-meter-fill.stock-out {
+  background: var(--red);
+}
+
+/* Forms in management dialogs */
+.mgmt-form {
+  display: flex;
+  flex-direction: column;
+  gap: 0.8rem;
+}
+
+.field input[type='date'],
+.field input[type='time'] {
+  color-scheme: dark;
+}
+
+.form-grid-2 {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.8rem;
+}
+
+.mgmt-form-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.5rem;
+}
+
+.switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  font-size: 0.84rem;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.switch input {
+  width: 1.05rem;
+  height: 1.05rem;
+  accent-color: var(--green);
+  cursor: pointer;
+}
+
+.saved-note {
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--green-text);
+}
+
+/* ---------- Sales chart (one series: revenue; one hue) ---------- */
+.chart-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 1rem;
+  flex-wrap: wrap;
+}
+
+.chart-wrap {
+  position: relative;
+  padding: 0.3rem 0 0.2rem;
+}
+
+.chart-svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  overflow: visible;
+}
+
+.chart-grid {
+  stroke: var(--border);
+  stroke-width: 1;
+}
+
+.chart-baseline {
+  stroke: var(--border-strong);
+  stroke-width: 1;
+}
+
+.chart-axis {
+  fill: var(--muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.chart-bar {
+  fill: var(--green);
+  transition: fill 0.12s ease;
+}
+
+.chart-bar.hover {
+  fill: var(--green-text);
+}
+
+.chart-svg rect:focus-visible {
+  outline: none;
+  stroke: var(--green-text);
+  stroke-width: 1;
+}
+
+.chart-tooltip {
+  position: absolute;
+  top: 0;
+  transform: translateX(-50%);
+  pointer-events: none;
+  display: flex;
+  flex-direction: column;
+  gap: 0.1rem;
+  padding: 0.45rem 0.6rem;
+  background: var(--surface-3);
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);
+  font-size: 0.8rem;
+  color: var(--text-2);
+  white-space: nowrap;
+  z-index: 2;
+}
+
+.chart-tooltip strong {
+  color: var(--text);
+}
+
+.table-toggle summary {
+  cursor: pointer;
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--text-2);
+  padding: 0.35rem 0;
+}
+
+.table-toggle summary:hover {
+  color: var(--text);
+}
+
+.share-col {
+  min-width: 10rem;
+}
+
+.share-bar {
+  display: inline-block;
+  vertical-align: middle;
+  width: 7rem;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--surface-3);
+  overflow: hidden;
+  margin-right: 0.5rem;
+}
+
+/* Fixed width so the bars line up when the centered cell holds 9% or 100%. */
+.share-pct {
+  display: inline-block;
+  width: 2.6rem;
+  text-align: left;
+}
+
+.share-bar-fill {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: var(--green);
+}
+
+@media (max-width: 720px) {
+  .menu-grid.menu-grid-4,
+  .form-grid-2 {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .mgmt-view {
+    padding: 0.9rem 1rem 2rem;
+  }
+}
+
+/* Very small phones: let the waiting-time boxes wrap onto a second line. */
+@media (max-width: 359px) {
+  .wait-tracker {
+    flex-wrap: wrap;
+  }
+}
+
+/* Very small phones: board filters in two columns so "Acknowledged" fits. */
+@media (max-width: 380px) {
+  .board-filters {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .topbar .topbar-sections .section-tab {
+    padding: 0 0.2rem;
+    font-size: 0.76rem;
+  }
+}
+
+/* ---------- "Orders Ready, No Waiter Yet" alert (Orders board) ---------- */
+.banner.alert-overdue {
+  padding: 0.55rem 1.25rem;
+  gap: 1rem;
+  background: linear-gradient(90deg, rgba(220, 38, 38, 0.2) 0%, var(--red-subtle) 45%);
+}
+
+.alert-overdue-text {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  flex-shrink: 0;
+}
+
+.alert-overdue-icon {
+  display: inline-grid;
+  place-items: center;
+  width: 1.6rem;
+  height: 1.6rem;
+  border-radius: 50%;
+  background: var(--red-text);
+  color: #1a0b0b;
+  font-weight: 800;
+  font-size: 0.95rem;
+  flex-shrink: 0;
+  animation: overdue-pulse 1.8s ease-in-out infinite;
+}
+
+@keyframes overdue-pulse {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(248, 113, 113, 0.45); }
+  50% { box-shadow: 0 0 0 6px rgba(248, 113, 113, 0); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .alert-overdue-icon {
+    animation: none;
+  }
+}
+
+.alert-overdue-title {
+  display: block;
+  font-size: 0.9rem;
+  font-weight: 700;
+  color: var(--red-text);
+  white-space: nowrap;
+}
+
+.banner.alert-overdue .alert-chips {
+  flex: 1;
+  gap: 0.45rem;
+}
+
+.banner.alert-overdue .alert-chip {
+  padding: 0.38rem 0.75rem;
+  border-radius: 6px;
+}
+
+.banner.alert-overdue .alert-chip-table {
+  font-size: 0.82rem;
+}
+
+.banner.alert-overdue .alert-jump-btn {
+  padding: 0.38rem 0.8rem;
+  font-weight: 600;
+}
+
+/* Tablets and phones: message on top, then the tables (scroll sideways) and the button. */
+@media (max-width: 920px) {
+  .banner.alert-overdue {
+    flex-wrap: wrap;
+    gap: 0.5rem 0.75rem;
+  }
+
+  .alert-overdue-text {
+    flex-basis: 100%;
+  }
+
+  .alert-overdue-title {
+    white-space: normal;
+  }
+}
+
+@media (max-width: 480px) {
+  .banner.alert-overdue .alert-jump-btn {
+    flex-basis: 100%;
+  }
+}
+
+/* Card picked from the alert: brief highlight so the eye finds it. */
+.card.card-flash {
+  animation: card-flash 1.8s ease-out;
+}
+
+@keyframes card-flash {
+  0%, 30% { box-shadow: 0 0 0 3px var(--red-text); }
+  100% { box-shadow: 0 0 0 3px transparent; }
+}
+
+/* Order board columns: hide the scrollbar (columns still scroll with the wheel, trackpad or touch). */
+.column-body {
+  scrollbar-width: none;
+}
+
+.column-body::-webkit-scrollbar {
+  display: none;
+}
+
+/* Menu & Prices: centered one-row station header ("Grill  Food · 4 Items") on a darker band across the top of each panel (no divider). */
+.menu-panel-head {
+  display: flex;
+  justify-content: center;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 0.15rem 0.6rem;
+  margin: -0.35rem -0.9rem 0.35rem;
+  padding: 0.65rem 0.9rem 0.6rem;
+  background: rgba(0, 0, 0, 0.24);
+  border-radius: 7px 7px 0 0;
+  text-align: center;
+}
+
+.menu-panel-title {
+  font-size: 1rem;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  color: var(--text);
+}
+
+.menu-panel-meta {
+  font-size: 0.74rem;
+  font-weight: 500;
+  color: var(--muted);
+}
+
+/* Board filter bar spans the full width; the six tabs share it equally.
+   (At 1280px and below the existing 6 / 3 / 2-column grid takes over.) */
+@media (width > 1280px) {
+  .board-filter-bar .board-filters {
+    display: flex;
+    width: 100%;
+  }
+
+  .board-filter-bar .board-filters .filter-tab {
+    flex: 1 1 0;
+    min-width: 0;
+  }
+}
+
+/* ==========================================================================
+   New Order: full-screen page that never scrolls.
+   Large screens: table, menu (one station tab at a time) and allergies on the left,
+   live ticket on the right. Phones / short screens: one step at a time (Table · Menu ·
+   Allergies · Ticket) with the total and Send button always visible at the bottom.
+   ========================================================================== */
+.modal-backdrop:has(> .order-modal-fit) {
+  padding: 0;
+}
+
+.modal.order-modal-fit {
+  width: 100vw;
+  max-width: none;
+  height: 100dvh;
+  max-height: none;
+  border: none;
+  border-radius: 0;
+  overflow: hidden;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  gap: 0.75rem;
+  padding: 0.85rem 1.25rem 1rem;
+}
+
+.order-modal-fit .order-touch-header h2 {
+  font-size: 1.15rem;
+}
+
+.order-steps {
+  display: none;
+}
+
+.order-modal-fit .order-touch-workspace {
+  min-height: 0;
+  grid-template-columns: minmax(0, 1fr) clamp(280px, 24vw, 360px);
+  grid-template-rows: minmax(0, 1fr);
+  gap: 1rem;
+}
+
+.order-modal-fit .order-touch-main {
+  min-height: 0;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  gap: 0.75rem;
+}
+
+/* 1. Table: stepper on top, all 20 tables in one row when there is room. */
+.order-modal-fit .order-table-touch-panel {
+  gap: 0.5rem;
+  padding: 0.6rem 0.8rem;
+}
+
+.order-modal-fit .touch-table-grid {
+  grid-template-columns: repeat(20, minmax(0, 1fr));
+  gap: 0.3rem;
+}
+
+.order-modal-fit .touch-table-btn {
+  height: clamp(2.35rem, 5.5vh, 3.4rem);
+  font-size: clamp(0.9rem, 1.6vh, 1.05rem);
+}
+
+@media (max-width: 1250px) {
+  .order-modal-fit .touch-table-grid {
+    grid-template-columns: repeat(10, minmax(0, 1fr));
+  }
+}
+
+/* 2. Menu: station tabs, then the station's dishes as tiles. */
+.order-modal-fit .order-dishes-section {
+  min-height: 0;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 0.6rem 0.8rem 0.8rem;
+}
+
+.menu-station-tabs {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  gap: 0.35rem;
+}
+
+.menu-station-tab {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.45rem;
+  height: clamp(2.5rem, 5.5vh, 3.25rem);
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--text-2);
+  font: inherit;
+  font-size: 0.9rem;
+  font-weight: 600;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+}
+
+.menu-station-tab:hover {
+  color: var(--text);
+  border-color: var(--border-strong);
+}
+
+.menu-station-tab.active {
+  background: var(--surface-3);
+  border-color: var(--text-2);
+  color: var(--text);
+}
+
+.menu-station-tab:focus-visible {
+  outline: 2px solid var(--green-text);
+  outline-offset: 1px;
+}
+
+.order-modal-fit .menu-station-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+  /* Tiles grow taller on tall screens (up to ~7.5rem) so the menu fills the free space. */
+  grid-auto-rows: minmax(4.25rem, 7.5rem);
+  align-content: start;
+  gap: 0.5rem;
+  min-height: 0;
+  overflow: auto;
+}
+
+/* Tall screens: bigger dish text and buttons to match the larger tiles. */
+@media (min-height: 800px) and (min-width: 901px) {
+  .order-modal-fit .menu-item.touch-dish-card {
+    padding: 0.7rem 0.8rem 0.7rem 1rem;
+    font-size: 1rem;
+  }
+
+  .order-modal-fit .dish-price {
+    font-size: 0.92rem;
+  }
+
+  .order-modal-fit .stepper-btn,
+  .order-modal-fit .stepper-add-btn {
+    width: 2.6rem;
+    height: 2.6rem;
+  }
+
+  .order-modal-fit .allergen-chip {
+    min-height: 2.5rem;
+    font-size: 0.9rem;
+  }
+
+  .order-modal-fit .allergy-notes-field input {
+    height: 2.6rem;
+  }
+}
+
+/* 3. Allergies: chips and a one-line note. */
+.order-modal-fit .order-allergy-section {
+  gap: 0.45rem;
+  padding: 0.6rem 0.8rem 0.7rem;
+}
+
+.order-modal-fit .allergen-chip {
+  min-height: 2.15rem;
+  padding: 0 0.75rem;
+  font-size: 0.82rem;
+}
+
+.order-modal-fit .allergy-notes-field {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 0.6rem;
+}
+
+.order-modal-fit .allergy-notes-field > span {
+  font-size: 0.78rem;
+  color: var(--text-2);
+  white-space: nowrap;
+}
+
+.order-modal-fit .allergy-notes-field input {
+  height: 2.2rem;
+  width: 100%;
+}
+
+/* Live ticket: list takes the free height; Cancel and Send side by side. */
+.order-modal-fit .order-ticket-rail {
+  min-height: 0;
+  height: 100%;
+  justify-content: flex-start;
+  gap: 0.6rem;
+  padding: 0.75rem;
+}
+
+.order-modal-fit .order-ticket-rail-body {
+  flex: 1;
+  min-height: 0;
+  max-height: none;
+}
+
+.order-modal-fit .order-ticket-list {
+  gap: 0.35rem;
+}
+
+.order-modal-fit .order-ticket-row {
+  padding: 0.35rem 0.45rem 0.35rem 0.55rem;
+}
+
+.order-modal-fit .order-ticket-rail-footer {
+  flex-direction: row;
+  gap: 0.5rem;
+}
+
+.order-modal-fit .touch-cancel-btn {
+  width: auto;
+  flex: 0 0 auto;
+  height: 2.9rem;
+  padding: 0 1rem;
+}
+
+.order-modal-fit .touch-send-btn {
+  flex: 1;
+  width: auto;
+}
+
+/* ---------- Phones, narrow tablets and short screens: one step at a time ---------- */
+@media (max-width: 900px), (max-height: 560px) {
+  .modal.order-modal-fit {
+    grid-template-rows: auto auto minmax(0, 1fr);
+    gap: 0.6rem;
+    padding: 0.7rem 0.85rem 0.8rem;
+  }
+
+  .order-modal-fit .order-touch-subtitle {
+    display: none;
+  }
+
+  .order-steps {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 0.3rem;
+    padding: 3px;
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+  }
+
+  .order-step {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.35rem;
+    min-width: 0;
+    height: 2.4rem;
+    border: none;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--text-2);
+    font: inherit;
+    font-size: 0.85rem;
+    font-weight: 600;
+    white-space: nowrap;
+    cursor: pointer;
+    touch-action: manipulation;
+  }
+
+  .order-step.active {
+    background: var(--surface-3);
+    color: var(--text);
+  }
+
+  .order-step-count {
+    min-width: 1.3rem;
+    padding: 0 0.3rem;
+    border-radius: 4px;
+    background: var(--green-subtle);
+    color: var(--green-text);
+    font-size: 0.72rem;
+    font-weight: 700;
+    line-height: 1.3rem;
+  }
+
+  .order-step.alert .order-step-count {
+    background: var(--red-subtle);
+    color: var(--red-text);
+  }
+
+  .order-modal-fit .order-touch-workspace {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr) auto;
+    gap: 0.6rem;
+  }
+
+  .order-modal-fit .order-touch-main {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .order-modal-fit .order-pane {
+    display: none;
+  }
+
+  .order-modal-fit .order-pane.is-active {
+    display: flex;
+    flex: 1;
+    min-height: 0;
+  }
+
+  .order-modal-fit .order-touch-main:not(:has(.order-pane.is-active)) {
+    display: none;
+  }
+
+  /* Ticket step: the ticket takes the whole area. Other steps: only total + buttons show. */
+  .order-modal-fit .order-ticket-rail.is-active {
+    grid-row: 1 / -1;
+  }
+
+  .order-modal-fit .order-ticket-rail:not(.is-active) {
+    height: auto;
+    gap: 0.45rem;
+    padding: 0.55rem 0.7rem;
+  }
+
+  .order-modal-fit .order-ticket-rail:not(.is-active) > :not(.order-ticket-total, .ticket-error, .order-ticket-rail-footer) {
+    display: none;
+  }
+
+  .order-modal-fit .order-ticket-rail:not(.is-active) .order-ticket-total {
+    padding-top: 0;
+    border-top: none;
+  }
+
+  .order-modal-fit .order-ticket-rail:not(.is-active) .order-ticket-rail-footer {
+    padding-top: 0;
+    border-top: none;
+  }
+
+  .order-modal-fit .touch-table-grid {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    grid-auto-rows: minmax(2.4rem, 1fr);
+    flex: 1;
+    max-height: 17rem;
+  }
+
+  .order-modal-fit .touch-table-btn {
+    height: auto;
+  }
+
+  .order-modal-fit .menu-station-grid {
+    grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+    grid-auto-rows: minmax(min-content, 5.5rem);
+  }
+
+  .order-modal-fit .order-allergy-section .order-dishes-hint {
+    display: none;
+  }
+
+  .order-modal-fit .allergy-notes-field {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.3rem;
+  }
+}
+
+@media (max-width: 900px), (max-height: 560px) {
+  /* Compact dish tiles. */
+  .order-modal-fit .menu-item.touch-dish-card {
+    min-height: 0;
+    gap: 0.35rem;
+    padding: 0.5rem 0.55rem 0.5rem 0.65rem;
+    font-size: 0.85rem;
+  }
+
+  .order-modal-fit .stepper-btn,
+  .order-modal-fit .stepper-add-btn {
+    width: 2rem;
+    height: 2rem;
+  }
+
+  /* Bottom bar (when the Ticket step is not open): Total, Cancel and Send on one row. */
+  .order-modal-fit .order-ticket-rail:not(.is-active) {
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem 0.75rem;
+  }
+
+  .order-modal-fit .order-ticket-rail:not(.is-active) .order-ticket-total {
+    flex-direction: column;
+    gap: 0;
+    font-size: 0.72rem;
+    line-height: 1.15;
+  }
+
+  .order-modal-fit .order-ticket-rail:not(.is-active) .order-ticket-total strong {
+    font-size: 1.05rem;
+  }
+
+  .order-modal-fit .order-ticket-rail:not(.is-active) .order-ticket-rail-footer {
+    flex: 1;
+  }
+
+  .order-modal-fit .order-ticket-rail:not(.is-active) .ticket-error {
+    order: -1;
+    flex-basis: 100%;
+  }
+
+  .order-modal-fit .touch-send-btn,
+  .order-modal-fit .touch-cancel-btn {
+    height: 2.6rem;
+  }
+
+  .order-modal-fit .order-ticket-row {
+    padding: 0.3rem 0.4rem 0.3rem 0.5rem;
+  }
+}
+
+/* Landscape phones and other short screens: drop the title row; tables in two rows of 10. */
+@media (max-height: 560px) {
+  .order-modal-fit .order-touch-header {
+    display: none;
+  }
+
+  .order-modal-fit .touch-table-grid {
+    grid-template-columns: repeat(10, minmax(0, 1fr));
+    max-height: none;
+  }
+
+  .order-modal-fit .order-table-touch-panel,
+  .order-modal-fit .order-dishes-section,
+  .order-modal-fit .order-allergy-section {
+    padding: 0.45rem 0.6rem 0.55rem;
+  }
+
+  .order-modal-fit .menu-station-tab,
+  .order-step {
+    height: 2.15rem;
+  }
+
+  .order-modal-fit .order-dishes-header {
+    display: none;
+  }
+}
+
+@media (max-width: 400px) {
+  .order-modal-fit .menu-station-tab {
+    font-size: 0.8rem;
+    gap: 0.3rem;
+  }
+
+  .order-step {
+    font-size: 0.78rem;
+  }
+
+  .order-modal-fit .menu-station-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  /* Tiny phones: the whole tile adds the dish, so the separate "+" is dropped to keep tiles short. */
+  .order-modal-fit .stepper-add-btn {
+    display: none;
+  }
+
+  .order-modal-fit .touch-send-btn {
+    font-size: 0.88rem;
+  }
+}
+
+/* ---------- New Order dish tile: name (and stock warning) on top; price and Add / stepper on the bottom ---------- */
+.order-modal-fit .menu-item.touch-dish-card {
+  flex-direction: column;
+  flex-wrap: nowrap;
+  align-items: stretch;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.7rem 0.75rem 0.65rem 0.85rem;
+}
+
+.dish-tile-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.5rem;
+  min-width: 0;
+}
+
+.order-modal-fit .menu-item-name {
+  font-size: 0.95em;
+  line-height: 1.25;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.dish-stock-pill {
+  flex-shrink: 0;
+  padding: 0.12rem 0.4rem;
+  border-radius: 4px;
+  font-size: 0.68rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.dish-stock-pill.hint-warn {
+  background: var(--amber-subtle);
+  color: var(--amber-text);
+}
+
+.dish-stock-pill.hint-out {
+  background: var(--red-subtle);
+  color: var(--red-text);
+}
+
+.dish-tile-bottom {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.35rem 0.5rem;
+}
+
+.order-modal-fit .dish-price {
+  font-size: 0.95em;
+}
+
+.order-modal-fit .dish-tile-bottom .stepper {
+  margin-left: auto;
+}
+
+.order-modal-fit .stepper-add-btn {
+  width: auto;
+  padding: 0 0.75rem;
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--green-text);
+  border-color: var(--green-border);
+  background: var(--green-subtle);
+}
+
+.order-modal-fit .menu-item:hover .stepper-add-btn,
+.order-modal-fit .stepper-add-btn:hover {
+  background: var(--green);
+  border-color: var(--green);
+  color: #ffffff;
+}
+
+/* New Order: no visible scrollbars (the ticket list still scrolls by wheel / touch when very long). */
+.order-modal-fit,
+.order-modal-fit * {
+  scrollbar-width: none;
+}
+
+.order-modal-fit::-webkit-scrollbar,
+.order-modal-fit *::-webkit-scrollbar {
+  display: none;
+}
+
+/* Quantity control: one segmented pill  [ − | 2 | + ]  used on dish tiles and the ticket. */
+.order-modal-fit .stepper {
+  gap: 0;
+  height: 2.25rem;
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  background: var(--surface);
+  overflow: hidden;
+}
+
+.order-modal-fit .stepper:has(.stepper-add-btn) {
+  height: auto;
+  border: none;
+  background: transparent;
+  overflow: visible;
+}
+
+.order-modal-fit .stepper .stepper-btn {
+  width: 2.25rem;
+  height: 100%;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  color: var(--text-2);
+  font-size: 1.1rem;
+  font-weight: 500;
+}
+
+.order-modal-fit .stepper .stepper-btn:hover:not(:disabled) {
+  background: var(--surface-3);
+  color: var(--text);
+}
+
+.order-modal-fit .stepper .stepper-btn:active:not(:disabled) {
+  background: var(--green-subtle);
+  color: var(--green-text);
+}
+
+.order-modal-fit .stepper .qty {
+  min-width: 2rem;
+  height: 100%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-left: 1px solid var(--border);
+  border-right: 1px solid var(--border);
+  color: var(--text);
+  font-size: 0.92rem;
+  font-weight: 700;
+}
+
+.order-modal-fit .menu-item.touch-dish-card.selected .stepper {
+  border-color: var(--green-border);
+}
+
+.order-modal-fit .stepper-add-btn {
+  height: 2.25rem;
+  border-radius: 8px;
+}
+
+@media (min-height: 800px) and (min-width: 901px) {
+  .order-modal-fit .stepper,
+  .order-modal-fit .stepper-add-btn {
+    height: 2.6rem;
+  }
+
+  .order-modal-fit .stepper .stepper-btn {
+    width: 2.6rem;
+  }
+}
+
+@media (max-width: 900px), (max-height: 560px) {
+  .order-modal-fit .stepper,
+  .order-modal-fit .stepper-add-btn {
+    height: 2.05rem;
+  }
+
+  .order-modal-fit .stepper .stepper-btn {
+    width: 2.05rem;
+  }
+
+  .order-modal-fit .stepper .qty {
+    min-width: 1.75rem;
+  }
+}
+
+/* Ticket bottom: Total and buttons on one lighter band across the ticket's edges (no divider lines). */
+.order-modal-fit .order-ticket-total,
+.order-modal-fit .order-ticket-rail-footer {
+  border-top: none;
+  background: var(--surface-2);
+  margin-left: -0.75rem;
+  margin-right: -0.75rem;
+  padding-left: 0.85rem;
+  padding-right: 0.85rem;
+}
+
+.order-modal-fit .order-ticket-total {
+  margin-bottom: -0.6rem;
+  padding-top: 0.7rem;
+  padding-bottom: 0.55rem;
+}
+
+.order-modal-fit .order-ticket-rail-footer {
+  margin-bottom: -0.75rem;
+  padding-top: 0;
+  padding-bottom: 0.75rem;
+  border-radius: 0 0 7px 7px;
+}
+
+/* Phones (bottom bar mode): the whole bar is already its own strip. */
+@media (max-width: 900px), (max-height: 560px) {
+  .order-modal-fit .order-ticket-rail:not(.is-active) .order-ticket-total,
+  .order-modal-fit .order-ticket-rail:not(.is-active) .order-ticket-rail-footer {
+    margin: 0;
+    padding: 0;
+    background: transparent;
+  }
+
+  .order-modal-fit .order-ticket-rail:not(.is-active) {
+    background: var(--surface-2);
+  }
+
+  .order-modal-fit .order-ticket-rail.is-active .order-ticket-total,
+  .order-modal-fit .order-ticket-rail.is-active .order-ticket-rail-footer {
+    margin-left: -0.75rem;
+    margin-right: -0.75rem;
+  }
+}
+
+/* Hide the floating refresh button while any dialog is open (it would sit on top of it). */
+body:has(.modal-backdrop) .floating-refresh-btn {
+  display: none;
+}
+
+/* Ticket row: two lines on the left (name, then price) and the quantity control on the right. */
+.order-modal-fit .order-ticket-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0.6rem;
+  padding: 0.5rem 0.55rem 0.5rem 0.75rem;
+  background: var(--surface);
+  border-color: var(--border);
+}
+
+.order-modal-fit .order-ticket-row-info {
+  gap: 0.15rem;
+}
+
+.order-modal-fit .order-ticket-row-name {
+  font-size: 0.9rem;
+  font-weight: 600;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.25;
+}
+
+.order-ticket-row-price {
+  font-size: 0.82rem;
+  font-weight: 700;
+  color: var(--green-text);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Ticket header: same lighter band as the bottom (no divider line). */
+.order-modal-fit .order-ticket-rail-header {
+  align-items: center;
+  min-height: 3.1rem;
+  margin: -0.75rem -0.75rem 0;
+  padding: 0.5rem 0.6rem 0.5rem 0.85rem;
+  border-bottom: none;
+  background: var(--surface-2);
+  border-radius: 7px 7px 0 0;
+}
+
+.order-modal-fit .order-ticket-table-title {
+  font-size: 1.05rem;
+  line-height: 1.2;
+}
+
+.order-modal-fit .order-ticket-subtitle {
+  margin-top: 0.12rem;
+  font-size: 0.76rem;
+  color: var(--muted);
+}
+
+/* One row: "Table 12   5 Items · 2 Stations" on the left, Clear on the right. */
+.order-modal-fit .order-ticket-rail-header > div:first-child {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 0.1rem 0.6rem;
+  min-width: 0;
+}
+
+.order-modal-fit .order-ticket-rail-header .order-ticket-subtitle {
+  margin-top: 0;
+  color: var(--text-2);
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.order-modal-fit .ticket-clear-btn {
+  height: 2rem;
+  padding: 0 0.75rem;
+  border-color: var(--border-strong);
+  background: var(--surface);
+}
+
+.order-modal-fit .ticket-clear-btn:hover {
+  border-color: var(--red-border);
+  color: var(--red-text);
+}
+
+/* ---------- Formal confirmation dialog (Sign Out) ---------- */
+.modal.confirm-formal {
+  width: min(460px, 100%);
+  padding: 0;
+  gap: 0;
+  overflow: hidden;
+}
+
+.confirm-formal .modal-header {
+  align-items: flex-start;
+  gap: 0.85rem;
+  padding: 1.2rem 1.25rem 0.9rem;
+}
+
+.confirm-formal .confirm-heading {
+  flex: 1;
+  min-width: 0;
+}
+
+.confirm-formal .modal-header h2 {
+  font-size: 1.1rem;
+  font-weight: 700;
+  line-height: 1.3;
+}
+
+.confirm-formal .modal-header p {
+  margin-top: 0.25rem;
+  line-height: 1.45;
+}
+
+.confirm-icon {
+  display: inline-grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 2.4rem;
+  height: 2.4rem;
+  border-radius: 8px;
+  background: var(--surface-2);
+  color: var(--text-2);
+}
+
+.confirm-formal .confirm-body {
+  gap: 0.75rem;
+  padding: 0 1.25rem 1.2rem;
+}
+
+.confirm-details {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  margin: 0;
+  padding: 0.8rem 0.95rem;
+  border-radius: 8px;
+  background: var(--bg);
+  font-size: 0.85rem;
+}
+
+.confirm-details > div {
+  display: grid;
+  grid-template-columns: 6.5rem minmax(0, 1fr);
+  gap: 0.75rem;
+  align-items: baseline;
+}
+
+.confirm-details dt {
+  color: var(--muted);
+  font-weight: 500;
+}
+
+.confirm-details dd {
+  margin: 0;
+  color: var(--text);
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+.confirm-dot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-right: 0.45rem;
+  border-radius: 50%;
+  vertical-align: 0.1em;
+}
+
+.confirm-dot.ok {
+  background: var(--green-text);
+}
+
+.confirm-dot.warn {
+  background: var(--amber-text);
+}
+
+.confirm-formal-notice {
+  margin: 0;
+  padding: 0.65rem 0.9rem;
+  border-radius: 8px;
+  background: linear-gradient(180deg, rgba(217, 119, 6, 0.16) 0%, rgba(217, 119, 6, 0.08) 100%);
+  border: 1px solid var(--amber-border);
+  color: var(--amber-text);
+  font-size: 0.82rem;
+  font-weight: 500;
+  text-align: center;
+}
+
+.confirm-formal > .error-text {
+  margin: 0 1.25rem 0.9rem;
+}
+
+.confirm-formal .modal-footer {
+  padding: 0.85rem 1.25rem;
+  background: var(--surface-2);
+}
+
+.confirm-formal .modal-actions-grid {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.5rem;
+}
+
+.confirm-formal .modal-actions .btn {
+  min-width: 7.5rem;
+}
+
+@media (max-width: 420px) {
+  .confirm-formal .modal-actions-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .confirm-formal .modal-actions .btn {
+    min-width: 0;
+  }
+
+  .confirm-details > div {
+    grid-template-columns: 5.5rem minmax(0, 1fr);
+  }
+}
+
+/* ---------- Header for Kitchen / Waiter accounts: product name + "View Only" status ---------- */
+.topbar-brand-block {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  min-width: 0;
+}
+
+.topbar-logo {
+  display: inline-flex;
+  width: 1.75rem;
+  height: 1.75rem;
+  flex-shrink: 0;
+  color: var(--green-text);
+}
+
+.topbar-logo svg {
+  width: 100%;
+  height: 100%;
+}
+
+.topbar-brand-name {
+  font-size: 1.02rem;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  color: var(--text);
+  white-space: nowrap;
+}
+
+.view-only-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  height: 1.65rem;
+  padding: 0 0.6rem;
+  border-radius: 5px;
+  border: 1px solid var(--blue-border);
+  background: var(--blue-subtle);
+  color: var(--blue-text);
+  font-size: 0.74rem;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: default;
+}
+
+.view-only-role {
+  color: var(--text-2);
+  font-weight: 500;
+}
+
+.view-only-role::before {
+  content: '·';
+  margin-right: 0.35rem;
+  color: var(--blue-text);
+}
+
+@media (max-width: 420px) {
+  .topbar-brand-name {
+    font-size: 0.92rem;
+  }
+
+  .view-only-role {
+    display: none;
+  }
+}
+
+/* Waiter accounts: the order's next step in the card footer (left), Total on the right. */
+.waiter-action-btn {
+  height: 2.1rem;
+  padding: 0 0.95rem;
+  font-size: 0.85rem;
+  font-weight: 700;
+}
+
+.waiter-action-blue {
+  background: var(--blue);
+  border-color: var(--blue);
+  color: #ffffff;
+}
+
+.waiter-action-blue:hover:not(:disabled) {
+  background: #1d4ed8;
+  border-color: #1d4ed8;
+}
+
+/* ==========================================================================
+   Kitchen Station Display (web, Kitchen accounts): one monitor per station.
+   ========================================================================== */
+.station-grill { --station: #f97316; --station-subtle: rgba(249, 115, 22, 0.14); }
+.station-fryer { --station: #eab308; --station-subtle: rgba(234, 179, 8, 0.14); }
+.station-pastry { --station: #a855f7; --station-subtle: rgba(168, 85, 247, 0.14); }
+.station-bar { --station: #38bdf8; --station-subtle: rgba(56, 189, 248, 0.14); }
+
+/* First run: choose the station for this screen. */
+.station-picker {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.6rem;
+  padding: 2rem 1.25rem;
+  text-align: center;
+}
+
+.station-picker h1 {
+  font-size: 1.5rem;
+  font-weight: 700;
+}
+
+.station-picker-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 11rem));
+  gap: 0.85rem;
+  margin-top: 1.1rem;
+}
+
+.station-picker-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.25rem;
+  height: 8rem;
+  border-radius: 10px;
+  border: 1px solid var(--border-strong);
+  border-top: 5px solid var(--station);
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+  transition: background-color 0.12s ease, border-color 0.12s ease;
+}
+
+.station-picker-btn:hover {
+  background: var(--station-subtle);
+  border-color: var(--station);
+}
+
+.station-picker-name {
+  font-size: 1.35rem;
+  font-weight: 700;
+}
+
+.station-picker-sub {
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+
+@media (max-width: 720px) {
+  .station-picker-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    width: 100%;
+    max-width: 24rem;
+  }
+
+  .station-picker-btn {
+    height: 6rem;
+  }
+}
+
+/* Station display */
+.station-display {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.station-head {
+  --station-control-h: 2.35rem;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0.7rem 1.15rem;
+  padding: 0.75rem 1.25rem;
+  background: var(--station-subtle);
+  border-bottom: 1px solid var(--border);
+}
+
+.station-head-title {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  min-width: 0;
+}
+
+.station-swatch {
+  width: 0.85rem;
+  height: 0.85rem;
+  border-radius: 3px;
+  background: var(--station);
+  flex-shrink: 0;
+}
+
+.station-head h1 {
+  font-size: 1.4rem;
+  font-weight: 800;
+  letter-spacing: -0.01em;
+  color: var(--station);
+  white-space: nowrap;
+}
+
+.station-head-metrics {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.45rem;
+  width: 100%;
+}
+
+.station-metric {
+  height: var(--station-control-h);
+  padding: 0 0.65rem;
+  border-radius: 6px;
+  background: rgba(9, 11, 10, 0.55);
+  border: 1px solid var(--border);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.4rem;
+  white-space: nowrap;
+}
+
+.station-metric-value {
+  font-size: 0.9rem;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-2);
+}
+
+.station-metric-label {
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.station-metric.is-pending {
+  border-color: var(--border-strong);
+}
+
+.station-metric.is-pending .station-metric-value,
+.station-metric.is-pending .station-metric-label {
+  color: var(--text);
+}
+
+.station-metric.is-preparing {
+  background: var(--amber-subtle);
+  border-color: var(--amber-border);
+}
+
+.station-metric.is-preparing .station-metric-value,
+.station-metric.is-preparing .station-metric-label {
+  color: var(--amber-text);
+}
+
+.station-metric.is-ready {
+  background: var(--green-subtle);
+  border-color: var(--green-border);
+}
+
+.station-metric.is-ready .station-metric-value,
+.station-metric.is-ready .station-metric-label {
+  color: var(--green-text);
+}
+
+.station-change-btn {
+  height: var(--station-control-h);
+  padding: 0 0.95rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.station-filters {
+  --topbar-control-h: var(--station-control-h);
+  display: flex;
+  width: 100%;
+  min-height: var(--station-control-h);
+  background: rgba(9, 11, 10, 0.72);
+  border-color: var(--border-strong);
+}
+
+.station-filters .filter-tab {
+  flex: 1 1 0;
+}
+
+.station-board {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-width: none;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  align-content: start;
+  gap: 0.9rem;
+  padding: 1rem 1.25rem 1.5rem;
+}
+
+.station-board::-webkit-scrollbar {
+  display: none;
+}
+
+.station-empty {
+  grid-column: 1 / -1;
+  padding: 4rem 1rem;
+  text-align: center;
+  font-size: 1.05rem;
+  color: var(--muted);
+}
+
+/* Ticket */
+.station-ticket {
+  display: flex;
+  flex-direction: column;
+  gap: 0.7rem;
+  padding: 0.9rem 1rem 0.9rem;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  border-top: 4px solid var(--station);
+  background: var(--surface);
+}
+
+.station-ticket.ticket-preparing {
+  border-color: var(--amber-border);
+  border-top-color: var(--station);
+}
+
+.station-ticket.ticket-ready {
+  border-color: var(--green-border);
+  border-top-color: var(--station);
+}
+
+.station-ticket.has-allergy {
+  border-color: var(--red-border);
+  border-top-color: var(--station);
+}
+
+.station-ticket-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.station-ticket-table {
+  font-size: 1.45rem;
+  font-weight: 800;
+  letter-spacing: -0.01em;
+}
+
+.station-ticket-time {
+  padding: 0.2rem 0.55rem;
+  border-radius: 5px;
+  background: var(--surface-2);
+  color: var(--text-2);
+  font-size: 0.85rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.station-ticket-time.late {
+  background: var(--red-subtle);
+  color: var(--red-text);
+}
+
+.station-ticket-items {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+}
+
+.station-ticket-items li {
+  display: grid;
+  grid-template-columns: 2.6rem minmax(0, 1fr);
+  align-items: baseline;
+  font-size: 1.12rem;
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+.station-ticket-qty {
+  color: var(--station);
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+
+.station-ticket-eta {
+  margin: 0;
+  font-size: 0.8rem;
+  color: var(--muted);
+  text-align: center;
+}
+
+.station-ticket-eta.late {
+  color: var(--red-text);
+  font-weight: 600;
+}
+
+/* Status buttons on a band across the bottom of the ticket. */
+.station-ticket-actions {
+  display: grid;
+  grid-template-columns: minmax(0, 0.9fr) minmax(0, 1fr) minmax(0, 1.35fr);
+  gap: 0.4rem;
+  margin: auto -1rem -0.9rem;
+  padding: 0.65rem 0.75rem;
+  background: rgba(0, 0, 0, 0.24);
+  border-radius: 0 0 7px 7px;
+}
+
+.station-status-btn {
+  height: 2.75rem;
+  padding: 0 0.45rem;
+  border-radius: 7px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface-2);
+  color: var(--text-2);
+  font: inherit;
+  font-size: 0.8rem;
+  font-weight: 700;
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+}
+
+.station-status-btn:hover:not(:disabled) {
+  color: var(--text);
+  border-color: var(--text-2);
+}
+
+.station-status-btn:disabled {
+  cursor: default;
+}
+
+.station-status-btn:disabled:not(.active) {
+  opacity: 0.45;
+}
+
+.station-status-btn.status-pending.active {
+  background: var(--surface-3);
+  border-color: var(--text-2);
+  color: var(--text);
+}
+
+.station-status-btn.status-preparing.active {
+  background: var(--amber-subtle);
+  border-color: var(--amber);
+  color: var(--amber-text);
+}
+
+.station-status-btn.status-ready.active {
+  background: var(--green);
+  border-color: var(--green);
+  color: #ffffff;
+}
+
+@media (max-width: 1080px) {
+  .station-head {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+  }
+
+  .station-head .station-filters {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
+}
+
+@media (max-width: 720px) {
+  .station-head {
+    grid-template-columns: minmax(0, 1fr) auto;
+    padding: 0.7rem 1rem;
+    gap: 0.6rem 0.75rem;
+  }
+
+  .station-head h1 {
+    font-size: 1.2rem;
+  }
+
+  .station-head-metrics {
+    grid-column: 1 / -1;
+    grid-row: 2;
+    max-width: none;
+  }
+
+  .station-head .station-filters {
+    grid-column: 1 / -1;
+    grid-row: 3;
+  }
+
+  .station-board {
+    grid-template-columns: minmax(0, 1fr);
+    padding: 0.85rem 1rem 1.25rem;
+  }
+}
+
+@media (max-width: 380px) {
+  .station-status-btn {
+    font-size: 0.76rem;
+  }
+}

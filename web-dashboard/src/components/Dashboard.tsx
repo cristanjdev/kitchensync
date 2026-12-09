@@ -2,14 +2,31 @@ import { useEffect, useMemo, useState, type CSSProperties } from 'react';
 import { errorMessage, supabase } from '../supabase';
 import type { Order, OrderStatus, Profile } from '../types';
 import { useLiveOrders, type LiveStatus } from '../useLiveOrders';
-import { UNACKNOWLEDGED_TIMEOUT_SECONDS } from '../menu';
+import { STATION_LABEL, UNACKNOWLEDGED_TIMEOUT_SECONDS, formatPeso, isLowStock } from '../menu';
+import { useIngredients } from '../useCatalog';
 import { elapsedSeconds, formatClock, formatDuration, orderLabel, toMillis } from '../time';
 import { OrderCard } from './OrderCard';
 import { NewOrderModal } from './NewOrderModal';
+import { BrandLogo } from './BrandLogo';
 import { ConfirmModal } from './ConfirmModal';
 import { FloatingRefreshButton } from './FloatingRefreshButton';
+import { allergySummary } from './OrderCard';
+import { ReservationsView } from './ReservationsView';
+import { SalesView } from './SalesView';
+import { InventoryView } from './InventoryView';
+import { MenuView } from './MenuView';
+import { StationView } from './StationView';
 
 type ViewFilter = 'all' | 'active' | OrderStatus;
+type Section = 'orders' | 'reservations' | 'sales' | 'inventory' | 'menu';
+
+const SECTIONS: { id: Section; label: string }[] = [
+  { id: 'orders', label: 'Orders' },
+  { id: 'reservations', label: 'Reservations' },
+  { id: 'sales', label: 'Sales' },
+  { id: 'inventory', label: 'Inventory' },
+  { id: 'menu', label: 'Menu & Prices' },
+];
 
 const COLUMNS: { status: OrderStatus; title: string; empty: string }[] = [
   { status: 'preparing', title: 'Preparing', empty: 'No Orders in Kitchen' },
@@ -38,6 +55,11 @@ export function Dashboard({ profile }: { profile: Profile }) {
   const [pending, setPending] = useState<Record<string, boolean>>({});
   const [cardErrors, setCardErrors] = useState<Record<string, string>>({});
   const canControl = profile.role === 'controller';
+  const isWaiter = profile.role === 'waiter';
+  const isKitchen = profile.role === 'kitchen';
+  const [section, setSection] = useState<Section>('orders');
+  const { ingredients } = useIngredients();
+  const lowStock = useMemo(() => ingredients.filter(isLowStock), [ingredients]);
 
   useEffect(() => {
     const timer = window.setInterval(() => setNow(Date.now()), 1000);
@@ -47,9 +69,13 @@ export function Dashboard({ profile }: { profile: Profile }) {
   const grouped = useMemo(() => {
     const byStatus: Record<string, Order[]> = {};
     for (const column of COLUMNS) byStatus[column.status] = [];
-    for (const order of orders) byStatus[order.status]?.push(order);
+    for (const order of orders) {
+      // Waiters (like on the phone app) don't see orders assigned to another waiter.
+      if (isWaiter && order.assigned_waiter_id && order.assigned_waiter_id !== profile.id) continue;
+      byStatus[order.status]?.push(order);
+    }
     return byStatus;
-  }, [orders]);
+  }, [orders, isWaiter, profile.id]);
 
   const overdueOrders = useMemo(
     () =>
@@ -84,6 +110,20 @@ export function Dashboard({ profile }: { profile: Profile }) {
     refresh(0);
   };
 
+  /** Waiter steps: Ready → Acknowledge, Acknowledged → Mark Picked Up. */
+  const runWaiterStep = async (orderId: string, rpc: 'acknowledge_order' | 'mark_order_picked_up') => {
+    setPending((p) => ({ ...p, [orderId]: true }));
+    setCardErrors(({ [orderId]: _removed, ...rest }) => rest);
+    const { error } = await supabase.rpc(rpc, { p_order_id: orderId });
+    setPending(({ [orderId]: _removed, ...rest }) => rest);
+    if (error) {
+      const action = rpc === 'acknowledge_order' ? 'Acknowledge' : 'Pickup';
+      setCardErrors((e) => ({ ...e, [orderId]: `${action} Failed: ${errorMessage(error)}` }));
+      return;
+    }
+    refresh(0);
+  };
+
   const handleSignOut = async () => {
     setSigningOut(true);
     setSignOutError(null);
@@ -101,6 +141,43 @@ export function Dashboard({ profile }: { profile: Profile }) {
     else void document.documentElement.requestFullscreen?.();
   };
 
+  // 'app': full screen started from our button (we can exit it). 'browser': the browser's own full
+  // screen (F11), which a page cannot exit, so the button is hidden then. 'off': normal window.
+  const [fullscreenMode, setFullscreenMode] = useState<'off' | 'app' | 'browser'>('off');
+  useEffect(() => {
+    const update = () => {
+      if (document.fullscreenElement) setFullscreenMode('app');
+      else if (
+        window.matchMedia('(display-mode: fullscreen)').matches ||
+        (window.innerHeight >= window.screen.height - 1 && window.innerWidth >= window.screen.width - 1)
+      )
+        setFullscreenMode('browser');
+      else setFullscreenMode('off');
+    };
+    update();
+    document.addEventListener('fullscreenchange', update);
+    window.addEventListener('resize', update);
+    return () => {
+      document.removeEventListener('fullscreenchange', update);
+      window.removeEventListener('resize', update);
+    };
+  }, []);
+
+  /** Scrolls to an order's card and flashes it; switches the board filter if the card is hidden. */
+  const focusOrder = (orderId: string) => {
+    const visibleFilters: ViewFilter[] = ['all', 'active', 'ready'];
+    if (!visibleFilters.includes(viewFilter)) setViewFilter('ready');
+    window.setTimeout(() => {
+      const card = document.getElementById(`order-card-${orderId}`);
+      if (!card) return;
+      card.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      card.classList.remove('card-flash');
+      void card.offsetWidth; // restart the animation
+      card.classList.add('card-flash');
+      window.setTimeout(() => card.classList.remove('card-flash'), 1800);
+    }, 60);
+  };
+
   const filterTabs: { id: ViewFilter; label: string; count: number }[] = [
     { id: 'all', label: 'All Columns', count: orders.length },
     { id: 'active', label: 'Active Only', count: activeTotal },
@@ -113,32 +190,58 @@ export function Dashboard({ profile }: { profile: Profile }) {
   return (
     <div className="dashboard">
       <header className="topbar">
-        <div className="topbar-left">
-          <span className="topbar-brand">KitchenSync 360</span>
-          <span className="topbar-divider">/</span>
-          <span className="topbar-subtitle">Expeditor Pass</span>
-          <span className={`status-badge status-${status}`} title={syncError ?? undefined}>
-            <span className="status-dot" />
-            {LIVE_LABEL[status]}
-          </span>
-        </div>
-
-        <nav className="filter-tabs" aria-label="Board View Filter">
-          {filterTabs.map((tab) => (
-            <button
-              key={tab.id}
-              type="button"
-              className={`filter-tab filter-tab-${tab.id}${viewFilter === tab.id ? ' active' : ''}`}
-              onClick={() => setViewFilter(tab.id)}
-            >
-              <span>{tab.label}</span>
-              <span className="filter-tab-count">{tab.count}</span>
-            </button>
-          ))}
-        </nav>
+        {canControl ? (
+          <nav className="section-nav topbar-sections" aria-label="Dashboard Sections">
+            {SECTIONS.map((s) => (
+              <button
+                key={s.id}
+                type="button"
+                className={`section-tab${section === s.id ? ' active' : ''}`}
+                aria-current={section === s.id ? 'page' : undefined}
+                onClick={() => setSection(s.id)}
+              >
+                {s.label}
+                {s.id === 'inventory' && lowStock.length > 0 && (
+                  <span
+                    className="section-tab-alert"
+                    title={`${lowStock.length} ${lowStock.length === 1 ? 'ingredient is' : 'ingredients are'} low on stock`}
+                    aria-label={`${lowStock.length} low on stock`}
+                  >
+                    {lowStock.length}
+                  </span>
+                )}
+              </button>
+            ))}
+          </nav>
+        ) : (
+          <div className="topbar-brand-block">
+            <span className="topbar-logo" aria-hidden="true">
+              <BrandLogo />
+            </span>
+            <span className="topbar-brand-name">KitchenSync 360</span>
+          </div>
+        )}
 
         <span className="clock">
-          {new Date(now).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+          {status !== 'live' && (
+            <span className={`status-badge status-${status}`} title={syncError ?? undefined}>
+              <span className="status-dot" />
+              {LIVE_LABEL[status]}
+            </span>
+          )}
+          <span className="clock-time">
+            {/* "December 8, 2026 Tuesday"; "Dec 8, 2026 Tue" when space is tight. */}
+            <span className="clock-date clock-date-full">
+              {`${new Date(now).toLocaleDateString([], { month: 'long', day: 'numeric', year: 'numeric' })} ${new Date(now).toLocaleDateString([], { weekday: 'long' })}`}
+            </span>
+            <span className="clock-date clock-date-short">
+              {`${new Date(now).toLocaleDateString([], { month: 'short', day: 'numeric', year: 'numeric' })} ${new Date(now).toLocaleDateString([], { weekday: 'short' })}`}
+            </span>
+            <span className="clock-sep" aria-hidden="true">·</span>
+            <span className="clock-hm">
+              {new Date(now).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}
+            </span>
+          </span>
         </span>
 
         <div className="topbar-actions">
@@ -147,9 +250,11 @@ export function Dashboard({ profile }: { profile: Profile }) {
               + New Order
             </button>
           )}
-          <button className="btn subtle" onClick={toggleFullscreen} title="Toggle Full Screen">
-            Full Screen
-          </button>
+          {fullscreenMode !== 'browser' && (
+            <button className="btn subtle" onClick={toggleFullscreen}>
+              {fullscreenMode === 'app' ? 'Exit Full Screen' : 'Full Screen'}
+            </button>
+          )}
           <button
             className="btn subtle"
             onClick={() => {
@@ -163,15 +268,21 @@ export function Dashboard({ profile }: { profile: Profile }) {
         </div>
       </header>
 
-      {!canControl && (
-        <div className="banner info">
-          <div className="alert-headline">
-            <span className="alert-dot info" aria-hidden="true" />
-            <strong className="alert-title">View-Only Session</strong>
-            <span className="alert-subtitle">
-              Signed in as {profile.display_name} ({profile.role}) — switch to Controller to create or cancel orders.
-            </span>
-          </div>
+      {section === 'orders' && !isKitchen && (
+        <div className="board-filter-bar">
+          <nav className="filter-tabs board-filters" aria-label="Board View Filter">
+            {filterTabs.map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                className={`filter-tab filter-tab-${tab.id}${viewFilter === tab.id ? ' active' : ''}`}
+                onClick={() => setViewFilter(tab.id)}
+              >
+                <span>{tab.label}</span>
+                <span className="filter-tab-count">{tab.count}</span>
+              </button>
+            ))}
+          </nav>
         </div>
       )}
 
@@ -193,52 +304,53 @@ export function Dashboard({ profile }: { profile: Profile }) {
         </div>
       )}
 
-      {overdueOrders.length > 0 && (
+      {section === 'orders' && !isKitchen && overdueOrders.length > 0 && (
         <div className="banner danger alert-overdue" role="alert">
-          <div className="alert-overdue-main">
-            <span className="alert-dot danger" aria-hidden="true" />
-            <strong className="alert-title">Waiting for Waiter</strong>
-            <div className="alert-chips">
-              {overdueOrders.map((o) => {
-                const waiting = formatDuration(elapsedSeconds(o.ready_at, now));
-                const content = (
-                  <>
-                    <span className="alert-chip-table">Table {o.table_number}</span>
-                    <span className="alert-chip-sep" aria-hidden="true">·</span>
-                    <span className="alert-chip-order">{orderLabel(o.order_number)}</span>
-                    <span className="alert-chip-time">{waiting}</span>
-                  </>
-                );
-                return viewFilter !== 'ready' ? (
-                  <button
-                    key={o.id}
-                    type="button"
-                    className="alert-chip alert-chip-action"
-                    onClick={() => setViewFilter('ready')}
-                    title="View Ready Orders"
-                  >
-                    {content}
-                  </button>
-                ) : (
-                  <span key={o.id} className="alert-chip">
-                    {content}
-                  </span>
-                );
-              })}
+          <div className="alert-overdue-text">
+            <span className="alert-overdue-icon" aria-hidden="true">!</span>
+            <div>
+              <strong className="alert-overdue-title">
+                {overdueOrders.length === 1
+                  ? isWaiter
+                    ? '1 Order Ready to Serve'
+                    : '1 Order Ready, No Waiter Yet'
+                  : isWaiter
+                    ? `${overdueOrders.length} Orders Ready to Serve`
+                    : `${overdueOrders.length} Orders Ready, No Waiter Yet`}
+              </strong>
             </div>
           </div>
+          <div className="alert-chips">
+            {[...overdueOrders]
+              .sort((x, y) => elapsedSeconds(y.ready_at, now) - elapsedSeconds(x.ready_at, now))
+              .map((o) => (
+                <button
+                  key={o.id}
+                  type="button"
+                  className="alert-chip alert-chip-action"
+                  onClick={() => focusOrder(o.id)}
+                  title={`Show Table ${o.table_number} on the board`}
+                >
+                  <span className="alert-chip-table">Table {o.table_number}</span>
+                </button>
+              ))}
+          </div>
           {viewFilter !== 'ready' && (
-            <button
-              type="button"
-              className="btn alert-jump-btn"
-              onClick={() => setViewFilter('ready')}
-            >
-              View Ready ({grouped.ready.length})
+            <button type="button" className="btn alert-jump-btn" onClick={() => setViewFilter('ready')}>
+              Show Ready Orders ({grouped.ready.length})
             </button>
           )}
         </div>
       )}
 
+      {section === 'reservations' && <ReservationsView />}
+      {section === 'sales' && <SalesView />}
+      {section === 'inventory' && <InventoryView />}
+      {section === 'menu' && <MenuView />}
+
+      {isKitchen && <StationView orders={orders} now={now} onChanged={() => refresh(0)} />}
+
+      {section === 'orders' && !isKitchen && (
       <main
         className="board"
         style={{ '--cols': visibleColumns.length } as CSSProperties}
@@ -274,6 +386,25 @@ export function Dashboard({ profile }: { profile: Profile }) {
                         setCancelModalError(null);
                         setCancelTarget(order);
                       }}
+                      waiterAction={
+                        !isWaiter
+                          ? undefined
+                          : order.status === 'ready'
+                            ? {
+                                label: 'Acknowledge',
+                                busyLabel: 'Acknowledging…',
+                                tone: 'primary',
+                                onClick: () => void runWaiterStep(order.id, 'acknowledge_order'),
+                              }
+                            : order.status === 'acknowledged'
+                              ? {
+                                  label: 'Mark Picked Up',
+                                  busyLabel: 'Saving…',
+                                  tone: 'blue',
+                                  onClick: () => void runWaiterStep(order.id, 'mark_order_picked_up'),
+                                }
+                              : undefined
+                      }
                     />
                   ))
                 )}
@@ -282,6 +413,7 @@ export function Dashboard({ profile }: { profile: Profile }) {
           );
         })}
       </main>
+      )}
 
       {showNewOrder && (
         <NewOrderModal
@@ -316,7 +448,9 @@ export function Dashboard({ profile }: { profile: Profile }) {
         }
         const statusImpact =
           cancelTarget.status === 'preparing'
-            ? 'Removes this ticket from active Grill, Fryer, and Pastry displays immediately.'
+            ? cancelTarget.order_items.every((i) => i.status === 'pending')
+              ? 'Removes this ticket from the kitchen displays and returns its ingredients to stock.'
+              : 'Removes this ticket from the kitchen displays. Cooking already started, so ingredients stay deducted.'
             : cancelTarget.status === 'ready'
               ? 'Clears the active ready alert from the waiter phone and paired Wear OS watch.'
               : 'The waiter already acknowledged this alert. Notify them directly if items were already plated.';
@@ -349,8 +483,7 @@ export function Dashboard({ profile }: { profile: Profile }) {
                 <div className="confirm-meta-cell">
                   <span className="confirm-meta-label">Items</span>
                   <span className="confirm-meta-value">
-                    {totalQty} ({cancelTarget.order_items.length}{' '}
-                    {cancelTarget.order_items.length === 1 ? 'line' : 'lines'})
+                    {totalQty} · {formatPeso(cancelTarget.total_amount)}
                   </span>
                 </div>
                 <div className="confirm-meta-cell">
@@ -365,17 +498,24 @@ export function Dashboard({ profile }: { profile: Profile }) {
                     <span className="qty">{item.quantity}×</span>
                     <span className="confirm-item-name">{item.menu_label}</span>
                     <span className={`item-meta ${item.status}`}>
-                      {item.station.charAt(0).toUpperCase() + item.station.slice(1)} ·{' '}
+                      {STATION_LABEL[item.station] ?? item.station} ·{' '}
                       {item.status === 'ready'
                         ? 'Ready'
                         : item.status === 'preparing'
-                          ? 'Cooking'
+                          ? 'Preparing'
                           : 'Pending'}
                     </span>
                   </li>
                 ))}
               </ul>
             </div>
+
+            {allergySummary(cancelTarget) && (
+              <div className="allergy-alert compact" role="note">
+                <strong>Allergy Alert</strong>
+                <span>{allergySummary(cancelTarget)}</span>
+              </div>
+            )}
 
             <div className="confirm-notice danger">
               <strong>Action Cannot Be Undone</strong>
@@ -387,7 +527,15 @@ export function Dashboard({ profile }: { profile: Profile }) {
 
       {confirmSignOut && (
         <ConfirmModal
-          title="Sign Out of KitchenSync 360?"
+          className="confirm-formal"
+          icon={
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
+              <path d="M16 17l5-5-5-5" />
+              <path d="M21 12H9" />
+            </svg>
+          }
+          title="Sign Out"
           subtitle="Live updates and order controls on this screen will stop until you sign back in."
           confirmLabel={signingOut ? 'Signing Out…' : 'Sign Out'}
           cancelLabel="Stay Signed In"
@@ -402,51 +550,41 @@ export function Dashboard({ profile }: { profile: Profile }) {
           }}
           onConfirm={() => void handleSignOut()}
         >
-          <div className="confirm-summary-card">
-            <div className="confirm-meta-grid confirm-meta-2">
-              <div className="confirm-meta-cell">
-                <span className="confirm-meta-label">Operator</span>
-                <span className="confirm-meta-value">{profile.display_name}</span>
-                <span className="confirm-meta-sub">{profile.email}</span>
-              </div>
-              <div className="confirm-meta-cell">
-                <span className="confirm-meta-label">Role &amp; Sync</span>
-                <span className="confirm-meta-value">
-                  {profile.role.charAt(0).toUpperCase() + profile.role.slice(1)}
-                </span>
-                <span className={`confirm-meta-sub status-text-${status === 'live' ? 'ready' : 'preparing'}`}>
-                  {LIVE_LABEL[status]}
-                </span>
-              </div>
+          <dl className="confirm-details">
+            <div>
+              <dt>Account</dt>
+              <dd>{profile.display_name}</dd>
             </div>
+            <div>
+              <dt>Email</dt>
+              <dd>{profile.email}</dd>
+            </div>
+            <div>
+              <dt>Role</dt>
+              <dd>{profile.role.charAt(0).toUpperCase() + profile.role.slice(1)}</dd>
+            </div>
+            <div>
+              <dt>Connection</dt>
+              <dd>
+                <span className={`confirm-dot ${status === 'live' ? 'ok' : 'warn'}`} aria-hidden="true" />
+                {LIVE_LABEL[status]}
+              </dd>
+            </div>
+            <div>
+              <dt>Open Orders</dt>
+              <dd>
+                {grouped.preparing.length} Preparing · {grouped.ready.length} Ready · {grouped.acknowledged.length}{' '}
+                Acknowledged
+              </dd>
+            </div>
+          </dl>
 
-            <div className="confirm-stats-row">
-              <div className="confirm-stat">
-                <span className="confirm-stat-label status-text-preparing">Preparing</span>
-                <span className="confirm-stat-num status-text-preparing">{grouped.preparing.length}</span>
-              </div>
-              <div className="confirm-stat">
-                <span className="confirm-stat-label status-text-ready">Ready</span>
-                <span className="confirm-stat-num status-text-ready">{grouped.ready.length}</span>
-              </div>
-              <div className="confirm-stat">
-                <span className="confirm-stat-label status-text-acknowledged">Acknowledged</span>
-                <span className="confirm-stat-num status-text-acknowledged">{grouped.acknowledged.length}</span>
-              </div>
-            </div>
-          </div>
-
-          {overdueOrders.length > 0 ? (
-            <div className="confirm-notice danger">
-              <strong>
-                {overdueOrders.length} ready {overdueOrders.length === 1 ? 'order' : 'orders'} waiting for waiter
-              </strong>
-              <span>Food is plated at the pass and still needs waiter confirmation.</span>
-            </div>
-          ) : (
-            <div className="confirm-notice neutral">
-              <span>Kitchen stations and waiter devices stay online independently.</span>
-            </div>
+          {overdueOrders.length > 0 && (
+            <p className="confirm-formal-notice">
+              {overdueOrders.length === 1
+                ? '1 ready order is still waiting for a waiter.'
+                : `${overdueOrders.length} ready orders are still waiting for a waiter.`}
+            </p>
           )}
         </ConfirmModal>
       )}

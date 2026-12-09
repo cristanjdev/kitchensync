@@ -1,12 +1,12 @@
 // Rehearsal helper: plays the controller and kitchen roles from a terminal, so one phone
 // (waiter + watch) and the web dashboard can be tested without extra devices.
 //
-//   npm run demo -- create [table]            create a 3-station order (default table 12)
+//   npm run demo -- create [table]            create a 4-station order with a dairy allergy (default table 12)
 //   npm run demo -- create-grill [table]      create a Grill-only order (2x Beef Burger)
-//   npm run demo -- ready <order#> <station>  accept + mark ready the station's lines (grill|fryer|pastry|all)
+//   npm run demo -- ready <order#> <station>  mark the station Ready to Serve (grill|fryer|pastry|bar|all)
 //   npm run demo -- status [order#]           show active orders, or one order
 //   npm run demo -- cancel <order#>           cancel an order
-//   npm run demo -- accept <order#> <station> accept a station's lines (status Preparing) without marking ready
+//   npm run demo -- accept <order#> <station> set the station to Preparing without marking it ready
 //   npm run demo -- ack <order#>              waiter acknowledges a ready order
 //   npm run demo -- pickup <order#>           waiter confirms pickup
 //   npm run demo -- fill                      create one order in every status, for testing
@@ -51,9 +51,14 @@ async function findOrder(c, number) {
 function show(o) {
   const pad = (n) => String(n).padStart(3, '0');
   const lines = o.order_items
-    .map((i) => `      ${i.quantity}x ${i.menu_label} [${i.station}] ${i.status}`)
+    .map((i) => `      ${i.quantity}x ${i.menu_label} [${i.station}] ${i.status}  P${Number(i.unit_price) * i.quantity}`)
     .join('\n');
-  console.log(`  #${pad(o.order_number)}  table ${o.table_number}  ${o.status.toUpperCase()}\n${lines}`);
+  const allergy = [...(o.allergens ?? []), o.allergy_notes].filter(Boolean).join(', ');
+  console.log(
+    `  #${pad(o.order_number)}  table ${o.table_number}  ${o.status.toUpperCase()}  total P${o.total_amount}` +
+      (allergy ? `  ALLERGY: ${allergy}` : '') +
+      `\n${lines}`,
+  );
 }
 
 const item = (id, label, station, quantity = 1) => ({ menu_item_id: id, menu_label: label, quantity, station });
@@ -69,70 +74,62 @@ const MENU = {
   cake: item('pastry_choco_cake', 'Chocolate Cake', 'pastry'),
   cheesecake: item('pastry_cheesecake', 'New York Cheesecake', 'pastry', 2),
   tart: item('pastry_apple_tart', 'Warm Apple Tart', 'pastry'),
+  tea: item('bar_iced_tea', 'House Iced Tea', 'bar', 2),
+  lemonade: item('bar_lemonade', 'Fresh Lemonade', 'bar'),
+  coffee: item('bar_coffee', 'Brewed Coffee', 'bar'),
+  shake: item('bar_mango_shake', 'Mango Shake', 'bar'),
+  soda: item('bar_soft_drink', 'Soft Drink', 'bar', 2),
 };
 
-async function createOrder(controller, table, items) {
+async function createOrder(controller, table, items, allergens = [], allergyNotes = null) {
   const order = must(
-    await controller.rpc('create_order', { p_table_number: table, p_items: items, p_request_id: crypto.randomUUID() }),
+    await controller.rpc('create_order', {
+      p_table_number: table,
+      p_items: items,
+      p_request_id: crypto.randomUUID(),
+      p_allergens: allergens,
+      p_allergy_notes: allergyNotes,
+    }),
     'create_order',
   );
   return findOrder(controller, order.order_number);
 }
 
-async function acceptStation(kitchen, order, station) {
-  if (!order.order_items.some((i) => i.station === station)) return;
-  must(await kitchen.rpc('accept_station_order', { p_order_id: order.id, p_station: station }), 'accept');
+// Same call as the kitchen's Pending / Preparing / Ready to Serve buttons.
+async function setStation(kitchen, order, station, status) {
+  if (!order.order_items.some((i) => i.station === station)) return false;
+  must(
+    await kitchen.rpc('set_station_status', { p_order_id: order.id, p_station: station, p_status: status }),
+    'set_station_status',
+  );
+  return true;
 }
+const acceptStation = (kitchen, order, station) => setStation(kitchen, order, station, 'preparing');
+const readyStation = (kitchen, order, station) => setStation(kitchen, order, station, 'ready');
 
-async function readyStation(kitchen, order, station) {
-  const lines = order.order_items.filter((i) => i.station === station);
-  if (!lines.length) return;
-  await acceptStation(kitchen, order, station);
-  for (const line of lines) must(await kitchen.rpc('mark_item_ready', { p_item_id: line.id }), 'mark_item_ready');
-}
-
-const STATIONS = ['grill', 'fryer', 'pastry'];
+const STATIONS = ['grill', 'fryer', 'pastry', 'bar'];
 
 const [cmd, a, b] = process.argv.slice(2);
 try {
   if (cmd === 'create' || cmd === 'create-grill') {
     const controller = await as('controller');
-    const items =
+    const order =
       cmd === 'create'
-        ? [
-            { menu_item_id: 'grill_chicken', menu_label: 'Grilled Chicken', quantity: 1, station: 'grill' },
-            { menu_item_id: 'fryer_fries', menu_label: 'French Fries', quantity: 2, station: 'fryer' },
-            { menu_item_id: 'pastry_choco_cake', menu_label: 'Chocolate Cake', quantity: 1, station: 'pastry' },
-          ]
-        : [{ menu_item_id: 'grill_burger', menu_label: 'Beef Burger', quantity: 2, station: 'grill' }];
-    const order = must(
-      await controller.rpc('create_order', {
-        p_table_number: Number(a ?? 12),
-        p_items: items,
-        p_request_id: crypto.randomUUID(),
-      }),
-      'create_order',
-    );
+        ? await createOrder(controller, Number(a ?? 12), [MENU.chicken, MENU.fries, MENU.cake, MENU.tea], ['dairy'], 'No butter on the chicken')
+        : await createOrder(controller, Number(a ?? 12), [MENU.burger]);
     console.log('Created:');
-    show(await findOrder(controller, order.order_number));
+    show(order);
   } else if (cmd === 'ready') {
-    if (!a || !b) throw new Error('Usage: ready <order#> <grill|fryer|pastry|all>');
+    if (!a || !b) throw new Error('Usage: ready <order#> <grill|fryer|pastry|bar|all>');
     const kitchen = await as('kitchen');
     const order = await findOrder(kitchen, a);
-    const stations = b === 'all' ? ['grill', 'fryer', 'pastry'] : [b];
-    for (const station of stations) {
-      const lines = order.order_items.filter((i) => i.station === station);
-      if (!lines.length) {
-        console.log(`  ${station}: not required`);
-        continue;
-      }
-      must(await kitchen.rpc('accept_station_order', { p_order_id: order.id, p_station: station }), 'accept');
-      for (const line of lines) must(await kitchen.rpc('mark_item_ready', { p_item_id: line.id }), 'mark_item_ready');
-      console.log(`  ${station}: accepted and marked ready`);
+    for (const station of b === 'all' ? STATIONS : [b]) {
+      const done = await readyStation(kitchen, order, station);
+      console.log(`  ${station}: ${done ? 'Ready to Serve' : 'not required'}`);
     }
     show(await findOrder(kitchen, a));
   } else if (cmd === 'accept') {
-    if (!a || !b) throw new Error('Usage: accept <order#> <grill|fryer|pastry|all>');
+    if (!a || !b) throw new Error('Usage: accept <order#> <grill|fryer|pastry|bar|all>');
     const kitchen = await as('kitchen');
     const order = await findOrder(kitchen, a);
     for (const station of b === 'all' ? STATIONS : [b]) await acceptStation(kitchen, order, station);
@@ -149,8 +146,8 @@ try {
     const controller = await as('controller');
     const kitchen = await as('kitchen');
     const waiter = await as('waiter');
-    const step = async (label, table, items, advance) => {
-      const order = await createOrder(controller, table, items);
+    const step = async (label, table, items, advance, allergens = [], notes = null) => {
+      const order = await createOrder(controller, table, items, allergens, notes);
       if (advance) await advance(order);
       console.log(`
 ${label}`);
@@ -158,11 +155,11 @@ ${label}`);
     };
 
     // Ready orders first, so they are the oldest and pass the acknowledgment timeout soonest.
-    await step('READY (oldest, goes overdue first)', 4, [MENU.salmon, MENU.rings, MENU.tart], async (o) => {
+    await step('READY (oldest, goes overdue first)', 4, [MENU.salmon, MENU.rings, MENU.tart, MENU.lemonade], async (o) => {
       for (const s of STATIONS) await readyStation(kitchen, o, s);
-    });
+    }, ['shellfish']);
     await step('READY (grill only)', 6, [MENU.burger], (o) => readyStation(kitchen, o, 'grill'));
-    await step('ACKNOWLEDGED (waiter on the way)', 8, [MENU.chicken, MENU.fries], async (o) => {
+    await step('ACKNOWLEDGED (waiter on the way)', 8, [MENU.chicken, MENU.fries, MENU.soda], async (o) => {
       for (const s of STATIONS) await readyStation(kitchen, o, s);
       must(await waiter.rpc('acknowledge_order', { p_order_id: o.id }), 'acknowledge_order');
     });
@@ -174,15 +171,16 @@ ${label}`);
     await step('CANCELED', 11, [MENU.calamari, MENU.cheesecake], async (o) => {
       must(await controller.rpc('cancel_order', { p_order_id: o.id }), 'cancel_order');
     });
-    await step('PREPARING (all stations Pending)', 3, [MENU.chicken, MENU.croquettes, MENU.cheesecake]);
-    await step('PREPARING (Grill Ready, Fryer Preparing, Pastry Pending)', 5, [MENU.salmon, MENU.fries, MENU.tart], async (o) => {
+    await step('PREPARING (all stations Pending, peanut + gluten allergy)', 3, [MENU.chicken, MENU.croquettes, MENU.cheesecake, MENU.shake], undefined, ['peanuts', 'gluten'], 'Severe peanut allergy - use clean utensils');
+    await step('PREPARING (Grill Ready, Fryer Preparing, Pastry Pending, Bar Ready)', 5, [MENU.salmon, MENU.fries, MENU.tart, MENU.coffee], async (o) => {
       await readyStation(kitchen, o, 'grill');
       await acceptStation(kitchen, o, 'fryer');
+      await readyStation(kitchen, o, 'bar');
     });
     await step('PREPARING (Fryer + Pastry only; Grill Not Required)', 7, [MENU.calamari, MENU.cake], async (o) => {
       await acceptStation(kitchen, o, 'fryer');
       await readyStation(kitchen, o, 'pastry');
-    });
+    }, ['eggs'], 'Vegetarian');
   } else if (cmd === 'cancel') {
     const controller = await as('controller');
     const order = await findOrder(controller, a);
@@ -204,7 +202,7 @@ ${label}`);
       rows.forEach(show);
     }
   } else {
-    console.log(readFileSync(new URL(import.meta.url), 'utf8').split('\n').slice(0, 9).join('\n'));
+    console.log(readFileSync(new URL(import.meta.url), 'utf8').split('\n').slice(0, 12).join('\n'));
   }
 } catch (error) {
   console.error(`Error: ${error.message}`);

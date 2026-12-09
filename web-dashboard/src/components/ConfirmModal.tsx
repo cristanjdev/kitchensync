@@ -11,6 +11,10 @@ interface Props {
   onCancel: () => void;
   onConfirm: () => void;
   children: ReactNode;
+  /** Extra class on the dialog, e.g. "confirm-formal" for the formal layout. */
+  className?: string;
+  /** Optional icon shown before the title. */
+  icon?: ReactNode;
 }
 
 export function ConfirmModal({
@@ -24,6 +28,8 @@ export function ConfirmModal({
   onCancel,
   onConfirm,
   children,
+  className,
+  icon,
 }: Props) {
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -36,14 +42,19 @@ export function ConfirmModal({
   return (
     <div className="modal-backdrop" onMouseDown={() => !busy && onCancel()}>
       <div
-        className="modal modal-sm"
+        className={`modal modal-sm${className ? ` ${className}` : ''}`}
         role="dialog"
         aria-modal="true"
         aria-labelledby="confirm-modal-title"
         onMouseDown={(e) => e.stopPropagation()}
       >
         <header className="modal-header">
-          <div>
+          {icon && (
+            <span className="confirm-icon" aria-hidden="true">
+              {icon}
+            </span>
+          )}
+          <div className="confirm-heading">
             <h2 id="confirm-modal-title">{title}</h2>
             {subtitle && <p className="muted small">{subtitle}</p>}
           </div>
