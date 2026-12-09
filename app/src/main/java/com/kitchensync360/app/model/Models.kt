@@ -25,13 +25,44 @@ enum class AppRole(val id: String, val label: String) {
 enum class StationType(val id: String, val displayName: String) {
     GRILL("grill", "Grill"),
     FRYER("fryer", "Fryer"),
-    PASTRY("pastry", "Pastry");
+    PASTRY("pastry", "Pastry"),
+    BAR("bar", "Bar");
 
     companion object {
         fun fromId(value: String): StationType =
             entries.firstOrNull { it.id.equals(value.trim(), ignoreCase = true) } ?: GRILL
     }
 }
+
+/** Common allergens staff can tick when taking an order (same ids as the database check). */
+enum class Allergen(val id: String, val label: String) {
+    PEANUTS("peanuts", "Peanuts"),
+    TREE_NUTS("tree_nuts", "Tree Nuts"),
+    SEAFOOD("seafood", "Seafood"),
+    SHELLFISH("shellfish", "Shellfish"),
+    DAIRY("dairy", "Dairy"),
+    EGGS("eggs", "Eggs"),
+    SOY("soy", "Soy"),
+    WHEAT("wheat", "Wheat"),
+    GLUTEN("gluten", "Gluten");
+
+    companion object {
+        fun labelFor(id: String): String =
+            entries.firstOrNull { it.id == id }?.label ?: id.replace('_', ' ').replaceFirstChar { it.uppercase() }
+    }
+}
+
+/** Kitchen status of one station's part of an order: the three kitchen buttons. */
+enum class KitchenStatus(val id: String, val label: String) {
+    PENDING("pending", "Pending"),
+    PREPARING("preparing", "Preparing"),
+    READY("ready", "Ready to Serve")
+}
+
+private val pesoFormat = java.text.DecimalFormat("#,##0.00")
+
+/** ₱1,234.50 */
+fun formatPeso(amount: Double): String = "₱" + pesoFormat.format(amount)
 
 enum class OrderStatus(val id: String, val displayName: String) {
     PREPARING("preparing", "Preparing"),
@@ -67,25 +98,74 @@ enum class StationSummaryState(val label: String) {
 data class MenuItem(
     val id: String,
     val label: String,
-    val station: StationType
-)
+    val station: StationType,
+    val price: Double = 0.0,
+    val prepMinutes: Int = 10,
+    val isAvailable: Boolean = true,
+    /** How many more portions current stock allows; null when stock is not tracked. */
+    val portionsLeft: Int? = null
+) {
+    /** Most of this item that can be added to one order (0 = cannot be ordered now). */
+    val maxOrderQuantity: Int
+        get() = when {
+            !isAvailable -> 0
+            portionsLeft == null -> 20
+            else -> portionsLeft.coerceIn(0, 20)
+        }
+}
 
+/** A row of the menu_catalog view (prices and live availability from the database). */
+@Serializable
+data class MenuCatalogDto(
+    val id: String,
+    val label: String,
+    val station: String,
+    val price: Double = 0.0,
+    @SerialName("prep_minutes") val prepMinutes: Int = 10,
+    @SerialName("is_available") val isAvailable: Boolean = true,
+    @SerialName("sort_order") val sortOrder: Int = 0,
+    @SerialName("portions_left") val portionsLeft: Int? = null
+) {
+    fun toMenuItem() = MenuItem(id, label, StationType.fromId(station), price, prepMinutes, isAvailable, portionsLeft)
+}
+
+@Serializable
+data class IngredientDto(
+    val id: String,
+    val name: String,
+    val unit: String,
+    val stock: Double,
+    @SerialName("low_stock_level") val lowStockLevel: Double = 0.0
+) {
+    val isLow: Boolean get() = stock <= lowStockLevel
+    val stockLabel: String
+        get() = (if (stock % 1.0 == 0.0) stock.toLong().toString() else "%.2f".format(stock).trimEnd('0').trimEnd('.')) + " " + unit
+}
+
+/** Fallback menu (on-device demo engine, or before the cloud menu loads). Mirrors supabase/migrations. */
 object PresetMenu {
     val items: List<MenuItem> = listOf(
         // Grill Station
-        MenuItem(id = "grill_chicken", label = "Grilled Chicken", station = StationType.GRILL),
-        MenuItem(id = "grill_salmon", label = "Pan-Seared Salmon", station = StationType.GRILL),
-        MenuItem(id = "grill_burger", label = "Beef Burger", station = StationType.GRILL),
-        MenuItem(id = "grill_pasta", label = "Herb Charred Pasta", station = StationType.GRILL),
+        MenuItem("grill_chicken", "Grilled Chicken", StationType.GRILL, 285.0, 18),
+        MenuItem("grill_salmon", "Pan-Seared Salmon", StationType.GRILL, 495.0, 16),
+        MenuItem("grill_burger", "Beef Burger", StationType.GRILL, 325.0, 14),
+        MenuItem("grill_pasta", "Herb Charred Pasta", StationType.GRILL, 265.0, 12),
         // Fryer Station
-        MenuItem(id = "fryer_fries", label = "French Fries", station = StationType.FRYER),
-        MenuItem(id = "fryer_onion_rings", label = "Onion Rings", station = StationType.FRYER),
-        MenuItem(id = "fryer_croquettes", label = "Potato Croquettes", station = StationType.FRYER),
-        MenuItem(id = "fryer_calamari", label = "Crispy Calamari", station = StationType.FRYER),
+        MenuItem("fryer_fries", "French Fries", StationType.FRYER, 125.0, 7),
+        MenuItem("fryer_onion_rings", "Onion Rings", StationType.FRYER, 145.0, 8),
+        MenuItem("fryer_croquettes", "Potato Croquettes", StationType.FRYER, 155.0, 9),
+        MenuItem("fryer_calamari", "Crispy Calamari", StationType.FRYER, 245.0, 10),
         // Pastry Station
-        MenuItem(id = "pastry_choco_cake", label = "Chocolate Cake", station = StationType.PASTRY),
-        MenuItem(id = "pastry_cheesecake", label = "New York Cheesecake", station = StationType.PASTRY),
-        MenuItem(id = "pastry_apple_tart", label = "Warm Apple Tart", station = StationType.PASTRY)
+        MenuItem("pastry_choco_cake", "Chocolate Cake", StationType.PASTRY, 165.0, 5),
+        MenuItem("pastry_cheesecake", "New York Cheesecake", StationType.PASTRY, 185.0, 5),
+        MenuItem("pastry_apple_tart", "Warm Apple Tart", StationType.PASTRY, 155.0, 8),
+        // Bar Station
+        MenuItem("bar_iced_tea", "House Iced Tea", StationType.BAR, 85.0, 3),
+        MenuItem("bar_lemonade", "Fresh Lemonade", StationType.BAR, 95.0, 4),
+        MenuItem("bar_coffee", "Brewed Coffee", StationType.BAR, 90.0, 4),
+        MenuItem("bar_mango_shake", "Mango Shake", StationType.BAR, 140.0, 5),
+        MenuItem("bar_soft_drink", "Soft Drink", StationType.BAR, 70.0, 1),
+        MenuItem("bar_water", "Bottled Water", StationType.BAR, 45.0, 1)
     )
 
     fun byStation(station: StationType): List<MenuItem> =
@@ -112,7 +192,7 @@ object PresetAccounts {
             password = DEFAULT_DEMO_PASSWORD,
             role = AppRole.CONTROLLER,
             displayName = "Central Controller",
-            description = "Creates orders, monitors Grill/Fryer/Pastry status, tracks 30s acknowledgment timeout."
+            description = "Takes orders with prices and allergies, monitors every station and wait time, shows low stock."
         ),
         PresetDemoAccount(
             userId = "22222222-2222-2222-2222-222222222222",
@@ -120,7 +200,7 @@ object PresetAccounts {
             password = DEFAULT_DEMO_PASSWORD,
             role = AppRole.KITCHEN,
             displayName = "Kitchen Station Staff",
-            description = "Switches between Grill, Fryer, and Pastry stations to accept orders and mark items ready."
+            description = "Grill, Fryer, Pastry and Bar stations: set each order to Pending, Preparing or Ready to Serve."
         ),
         PresetDemoAccount(
             userId = "33333333-3333-3333-3333-333333333333",
@@ -157,9 +237,26 @@ data class OrderDto(
     @SerialName("acknowledged_at") val acknowledgedAt: String? = null,
     @SerialName("picked_up_at") val pickedUpAt: String? = null,
     @SerialName("canceled_at") val canceledAt: String? = null,
-    @SerialName("updated_at") val updatedAt: String? = null
+    @SerialName("updated_at") val updatedAt: String? = null,
+    @SerialName("total_amount") val totalAmount: Double = 0.0,
+    val allergens: List<String> = emptyList(),
+    @SerialName("allergy_notes") val allergyNotes: String? = null,
+    @SerialName("preparing_at") val preparingAt: String? = null,
+    @SerialName("estimated_ready_at") val estimatedReadyAt: String? = null,
+    /** Present only when fetched with an embedded select; not persisted separately. */
+    @SerialName("order_items") val embeddedItems: List<OrderItemDto>? = null
 ) {
     val orderStatus: OrderStatus get() = OrderStatus.fromId(status)
+    val preparingAtMillis: Long? get() = preparingAt?.let { parseIsoMillis(it) }
+    val estimatedReadyAtMillis: Long? get() = estimatedReadyAt?.let { parseIsoMillis(it) }
+    val canceledAtMillis: Long? get() = canceledAt?.let { parseIsoMillis(it) }
+
+    /** "Peanuts · Dairy · No pork", or null when the guest declared no allergies. */
+    val allergySummary: String?
+        get() {
+            val parts = allergens.map { Allergen.labelFor(it) } + listOfNotNull(allergyNotes?.trim()?.takeIf { it.isNotEmpty() })
+            return parts.takeIf { it.isNotEmpty() }?.joinToString(" · ")
+        }
 
     val createdAtMillis: Long get() = parseIsoMillis(createdAt)
     val readyAtMillis: Long? get() = readyAt?.let { parseIsoMillis(it) }
@@ -179,9 +276,12 @@ data class OrderItemDto(
     val status: String,
     @SerialName("created_at") val createdAt: String? = null,
     @SerialName("ready_at") val readyAt: String? = null,
-    @SerialName("updated_at") val updatedAt: String? = null
+    @SerialName("updated_at") val updatedAt: String? = null,
+    @SerialName("unit_price") val unitPrice: Double = 0.0,
+    @SerialName("preparing_at") val preparingAt: String? = null
 ) {
     val stationType: StationType get() = StationType.fromId(station)
+    val lineTotal: Double get() = unitPrice * quantity
     val itemStatus: ItemStatus get() = ItemStatus.fromId(status)
 }
 
@@ -228,6 +328,40 @@ data class OrderWithItems(
         return readyElapsedSeconds(nowEpochMillis) >= timeoutSeconds
     }
 
+    /**
+     * Waiting-time tracker: seconds spent (so far) Pending, Preparing and Waiting to Serve.
+     * Phases that have not started are omitted; the last entry is the running one while open.
+     */
+    fun waitPhases(nowEpochMillis: Long): List<WaitPhase> {
+        val created = order.createdAtMillis
+        val preparing = order.preparingAtMillis
+        val ready = order.readyAtMillis
+        val end = order.pickedUpAtMillis ?: order.canceledAtMillis ?: nowEpochMillis
+        val open = order.orderStatus != OrderStatus.PICKED_UP && order.orderStatus != OrderStatus.CANCELED
+        fun secs(from: Long, to: Long) = ((to - from) / 1000L).coerceAtLeast(0L)
+        val phases = mutableListOf(
+            WaitPhase("Pending", secs(created, preparing ?: ready ?: end), open && preparing == null && ready == null)
+        )
+        if (preparing != null) phases += WaitPhase("Preparing", secs(preparing, ready ?: end), open && ready == null)
+        if (ready != null) phases += WaitPhase("Waiting to Serve", secs(ready, end), open)
+        return phases
+    }
+
+    /** Seconds until the estimated ready time (negative when late); null when not cooking or unknown. */
+    fun secondsUntilEstimatedReady(nowEpochMillis: Long): Long? {
+        if (order.orderStatus != OrderStatus.PREPARING) return null
+        val est = order.estimatedReadyAtMillis ?: return null
+        return (est - nowEpochMillis) / 1000L
+    }
+
+    /** Kitchen status of this station's part of the order (null when the station has no items). */
+    fun kitchenStatus(station: StationType): KitchenStatus? = when (stationSummary(station)) {
+        StationSummaryState.NOT_REQUIRED -> null
+        StationSummaryState.PENDING -> KitchenStatus.PENDING
+        StationSummaryState.PREPARING -> KitchenStatus.PREPARING
+        StationSummaryState.READY -> KitchenStatus.READY
+    }
+
     val canCancel: Boolean
         get() = order.orderStatus in setOf(
             OrderStatus.PREPARING,
@@ -235,6 +369,8 @@ data class OrderWithItems(
             OrderStatus.ACKNOWLEDGED
         )
 }
+
+data class WaitPhase(val label: String, val seconds: Long, val active: Boolean)
 
 enum class ConnectionMode(val label: String) {
     SUPABASE_CLOUD("Supabase Cloud"),

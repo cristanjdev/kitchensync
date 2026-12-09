@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -42,9 +43,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.kitchensync360.app.model.OrderWithItems
@@ -76,6 +79,9 @@ fun PlainCard(
     backgroundColor: Color = KsSurface,
     accentStripeColor: Color? = null,
     contentPadding: PaddingValues = PaddingValues(14.dp),
+    /** Optional footer on a tinted band across the card's full width (no divider line). */
+    footer: (@Composable RowScope.() -> Unit)? = null,
+    footerColor: Color = Color.Black.copy(alpha = 0.24f),
     content: @Composable ColumnScope.() -> Unit
 ) {
     Surface(
@@ -84,6 +90,30 @@ fun PlainCard(
         color = backgroundColor,
         border = BorderStroke(1.dp, borderColor)
     ) {
+        // `stretch` only when the height is bounded (stripe row uses IntrinsicSize.Min), so the
+        // footer sits at the bottom of equal-height cards; otherwise the body just wraps its content.
+        val body: @Composable (Modifier, Boolean) -> Unit = { bodyModifier, stretch ->
+            Column(modifier = bodyModifier) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .then(if (stretch) Modifier.weight(1f, fill = true) else Modifier)
+                        .padding(contentPadding),
+                    content = content
+                )
+                if (footer != null) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(footerColor)
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                        content = footer
+                    )
+                }
+            }
+        }
         if (accentStripeColor != null) {
             Row(
                 modifier = Modifier
@@ -96,21 +126,10 @@ fun PlainCard(
                         .fillMaxHeight()
                         .background(accentStripeColor)
                 )
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxHeight()
-                        .padding(contentPadding),
-                    content = content
-                )
+                body(Modifier.weight(1f).fillMaxHeight(), true)
             }
         } else {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(contentPadding),
-                content = content
-            )
+            body(Modifier.fillMaxWidth(), false)
         }
     }
 }
@@ -327,26 +346,33 @@ fun ConfirmNoticeBlock(
     body: String,
     isDanger: Boolean
 ) {
+    val shape = RoundedCornerShape(8.dp)
+    val borderColor = if (isDanger) KsRedDanger.copy(alpha = 0.5f) else KsBorder
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(6.dp))
+            .clip(shape)
             .background(if (isDanger) KsRedSurface else KsSurfaceElevated)
-            .padding(horizontal = 12.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(2.dp)
+            .border(1.dp, borderColor, shape)
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(3.dp)
     ) {
         if (!title.isNullOrBlank()) {
             Text(
-                text = title,
-                style = MaterialTheme.typography.labelLarge,
-                fontWeight = FontWeight.SemiBold,
-                color = if (isDanger) KsRedText else KsTextPrimary
+                text = title.uppercase(),
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.ExtraBold,
+                letterSpacing = 0.6.sp,
+                color = if (isDanger) KsRedText else KsTextPrimary,
+                textAlign = TextAlign.Center
             )
         }
         Text(
             text = body,
             style = MaterialTheme.typography.bodyMedium,
-            color = if (isDanger) KsTextPrimary else KsTextSecondary
+            color = if (isDanger) KsTextPrimary else KsTextSecondary,
+            textAlign = TextAlign.Center
         )
     }
 }
@@ -517,96 +543,61 @@ fun PlainBanner(
 fun OverdueAlertBanner(
     overdueOrders: List<OrderWithItems>,
     nowEpochMillis: Long,
-    compactLabel: String = "Waiting",
-    expandedLabel: String = "Waiting for Waiter",
+    /** e.g. "3 Orders Ready, No Waiter Yet" (Expeditor) or "3 Orders Ready to Serve" (Waiter). */
+    title: String,
     actionLabel: String? = null,
     onActionClick: (() -> Unit)? = null,
+    onTableClick: ((OrderWithItems) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     if (overdueOrders.isEmpty()) return
+    val longestWaitingFirst = overdueOrders.sortedByDescending { it.readyElapsedSeconds(nowEpochMillis) }
 
-    BoxWithConstraints(
+    Column(
         modifier = modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(6.dp))
             .background(KsRedSurface)
-            .border(1.dp, KsRedDanger.copy(alpha = 0.65f), RoundedCornerShape(6.dp))
-            .padding(horizontal = 10.dp, vertical = 7.dp)
+            .border(1.dp, KsRedDanger.copy(alpha = 0.55f), RoundedCornerShape(6.dp))
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        val labelText = if (maxWidth >= 560.dp) expandedLabel else compactLabel
-
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            Box(
+                modifier = Modifier
+                    .size(24.dp)
+                    .clip(CircleShape)
+                    .background(KsRedText),
+                contentAlignment = Alignment.Center
             ) {
-                StatusDot(color = KsRedText, size = 7.dp)
                 Text(
-                    text = labelText,
+                    text = "!",
                     style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.Bold,
-                    color = KsRedText,
-                    maxLines = 1
+                    fontWeight = FontWeight.ExtraBold,
+                    color = Color(0xFF1A0B0B)
                 )
             }
-
-            Row(
-                modifier = Modifier
-                    .weight(1f)
-                    .horizontalScroll(rememberScrollState()),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                overdueOrders.forEach { orderWithItems ->
-                    val waiting = formatElapsedShort(orderWithItems.readyElapsedSeconds(nowEpochMillis))
-                    Row(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(5.dp))
-                            .background(KsSurface.copy(alpha = 0.85f))
-                            .border(1.dp, KsRedDanger.copy(alpha = 0.45f), RoundedCornerShape(5.dp))
-                            .then(
-                                if (onActionClick != null) Modifier.clickable(onClick = onActionClick) else Modifier
-                            )
-                            .padding(horizontal = 7.dp, vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        Text(
-                            text = "Table ${orderWithItems.order.tableNumber}",
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = KsTextPrimary,
-                            maxLines = 1
-                        )
-                        Text(
-                            text = "· ${orderWithItems.displayOrderNumber}",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = KsTextSecondary,
-                            maxLines = 1
-                        )
-                        Text(
-                            text = waiting,
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = KsRedText,
-                            maxLines = 1
-                        )
-                    }
-                }
-            }
-
+            Text(
+                text = title,
+                modifier = Modifier.weight(1f),
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold,
+                color = KsRedText,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
             if (actionLabel != null && onActionClick != null) {
                 Box(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(5.dp))
-                        .background(KsSurface.copy(alpha = 0.72f))
-                        .border(1.dp, KsRedDanger.copy(alpha = 0.7f), RoundedCornerShape(5.dp))
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(KsSurface.copy(alpha = 0.7f))
+                        .border(1.dp, KsRedDanger.copy(alpha = 0.7f), RoundedCornerShape(6.dp))
                         .clickable(onClick = onActionClick)
-                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
@@ -614,6 +605,39 @@ fun OverdueAlertBanner(
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.SemiBold,
                         color = KsRedText,
+                        maxLines = 1
+                    )
+                }
+            }
+        }
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            longestWaitingFirst.forEach { orderWithItems ->
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(KsSurface.copy(alpha = 0.85f))
+                        .border(1.dp, KsRedDanger.copy(alpha = 0.45f), RoundedCornerShape(6.dp))
+                        .then(
+                            if (onTableClick != null) {
+                                Modifier.clickable { onTableClick(orderWithItems) }
+                            } else {
+                                Modifier
+                            }
+                        )
+                        .padding(horizontal = 12.dp, vertical = 6.dp)
+                ) {
+                    Text(
+                        text = "Table ${orderWithItems.order.tableNumber}",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        color = KsTextPrimary,
                         maxLines = 1
                     )
                 }

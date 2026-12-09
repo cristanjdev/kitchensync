@@ -1,5 +1,6 @@
 package com.kitchensync360.app
 
+import androidx.compose.foundation.layout.size
 import android.Manifest
 import android.content.Intent
 import android.net.Uri
@@ -229,8 +230,8 @@ private fun KitchenSyncAppRoot(
                     AppRole.CONTROLLER -> {
                         DashboardScreen(
                             snapshot = snapshot,
-                            onCreateOrder = { tableNumber, items ->
-                                repository.createOrder(tableNumber, items)
+                            onCreateOrder = { tableNumber, items, allergens, allergyNotes ->
+                                repository.createOrder(tableNumber, items, allergens, allergyNotes)
                             },
                             onCancelOrder = { orderId ->
                                 repository.cancelOrder(orderId)
@@ -245,11 +246,8 @@ private fun KitchenSyncAppRoot(
                             onSelectStation = { station ->
                                 repository.selectStation(station)
                             },
-                            onAcceptStationOrder = { orderId, station ->
-                                repository.acceptStationOrder(orderId, station)
-                            },
-                            onMarkItemReady = { itemId ->
-                                repository.markItemReady(itemId)
+                            onSetStationStatus = { orderId, station, status ->
+                                repository.setStationStatus(orderId, station, status)
                             },
                             modifier = Modifier.weight(1f)
                         )
@@ -325,107 +323,89 @@ private fun SignOutConfirmDialog(
         it.isUnacknowledgedOverdue(now, UNACKNOWLEDGED_TIMEOUT_SECONDS)
     }
 
+    val connectionOk = isCloud && snapshot.syncStatus == SyncStatus.CONNECTED
+
     PlainConfirmModal(
-        title = "Sign Out of KitchenSync 360?",
-        subtitle = "Live updates and controls on this device will stop until you sign back in.",
+        title = "Sign Out",
+        subtitle = "Live updates and order controls on this device stop until you sign back in.",
         confirmLabel = "Sign Out",
         cancelLabel = "Stay Signed In",
         destructive = false,
         onDismiss = onDismiss,
         onConfirm = onConfirmSignOut
     ) {
-        ConfirmSummaryCard {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(5.dp))
-                    .background(KsSurfaceElevated)
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                ConfirmMetaCell(
-                    label = "Operator",
-                    value = user.displayName,
-                    subValue = user.email,
-                    modifier = Modifier.weight(1f)
-                )
-                ConfirmMetaCell(
-                    label = "Role & Sync",
-                    value = user.appRole.label,
-                    subValue = syncLabel,
-                    subColor = if (isCloud && snapshot.syncStatus == SyncStatus.CONNECTED) KsGreenText else KsAmberText,
-                    modifier = Modifier.weight(1f)
-                )
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                SignOutStatTile(
-                    label = "Preparing",
-                    count = preparingCount,
-                    color = KsAmberText,
-                    modifier = Modifier.weight(1f)
-                )
-                SignOutStatTile(
-                    label = "Ready",
-                    count = readyCount,
-                    color = KsGreenText,
-                    modifier = Modifier.weight(1f)
-                )
-                SignOutStatTile(
-                    label = "Acked",
-                    count = ackCount,
-                    color = KsBlueText,
-                    modifier = Modifier.weight(1f)
-                )
-            }
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(6.dp))
+                .background(KsBackground)
+                .padding(horizontal = 14.dp, vertical = 6.dp)
+        ) {
+            SignOutDetailRow(label = "Account", value = user.displayName)
+            SignOutDetailRow(label = "Email", value = user.email)
+            SignOutDetailRow(label = "Role", value = user.appRole.label)
+            SignOutDetailRow(
+                label = "Connection",
+                value = syncLabel,
+                dotColor = if (connectionOk) KsGreenText else KsAmberText
+            )
+            SignOutDetailRow(
+                label = "Open Orders",
+                value = "$preparingCount Preparing · $readyCount Ready · $ackCount Acknowledged"
+            )
         }
 
         if (overdueCount > 0) {
-            ConfirmNoticeBlock(
-                title = "$overdueCount ready ${if (overdueCount == 1) "order" else "orders"} waiting for waiter",
-                body = "Food is plated at the pass and still needs waiter confirmation.",
-                isDanger = true
-            )
-        } else {
-            ConfirmNoticeBlock(
-                body = "Other kitchen and waiter devices remain connected independently.",
-                isDanger = false
+            Text(
+                text = if (overdueCount == 1) {
+                    "1 ready order is still waiting for a waiter."
+                } else {
+                    "$overdueCount ready orders are still waiting for a waiter."
+                },
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = KsAmberText
             )
         }
     }
 }
 
+/** One label / value line in the sign-out dialog (like the web's formal confirmation). */
 @Composable
-private fun SignOutStatTile(
+private fun SignOutDetailRow(
     label: String,
-    count: Int,
-    color: Color,
-    modifier: Modifier = Modifier
+    value: String,
+    dotColor: Color? = null
 ) {
     Row(
-        modifier = modifier
-            .clip(RoundedCornerShape(5.dp))
-            .background(KsSurfaceElevated)
-            .padding(horizontal = 10.dp, vertical = 8.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Text(
             text = label,
-            style = MaterialTheme.typography.labelMedium,
-            fontWeight = FontWeight.SemiBold,
-            color = color,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
+            style = MaterialTheme.typography.labelLarge,
+            color = KsTextMuted,
+            modifier = Modifier.width(104.dp)
         )
+        if (dotColor != null) {
+            Box(
+                modifier = Modifier
+                    .size(8.dp)
+                    .clip(RoundedCornerShape(4.dp))
+                    .background(dotColor)
+            )
+            Spacer(modifier = Modifier.width(6.dp))
+        }
         Text(
-            text = count.toString(),
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.Bold,
-            color = color
+            text = value,
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.SemiBold,
+            color = KsTextPrimary,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
         )
     }
 }

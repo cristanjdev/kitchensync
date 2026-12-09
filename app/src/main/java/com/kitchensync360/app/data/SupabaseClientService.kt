@@ -1,6 +1,8 @@
 package com.kitchensync360.app.data
 
 import com.kitchensync360.app.model.CreateOrderItemPayload
+import com.kitchensync360.app.model.IngredientDto
+import com.kitchensync360.app.model.MenuCatalogDto
 import com.kitchensync360.app.model.OrderDto
 import com.kitchensync360.app.model.OrderItemDto
 import com.kitchensync360.app.model.UserProfileDto
@@ -15,6 +17,8 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.encodeToJsonElement
 import kotlinx.serialization.json.put
@@ -165,39 +169,63 @@ class SupabaseClientService(
             }
         }
 
+    /**
+     * Active orders plus the most recent closed ones (picked up / canceled), each with its items.
+     * Bounded so the payload stays small however much order history the restaurant has.
+     */
     suspend fun fetchSnapshot(): Result<Pair<List<OrderDto>, List<OrderItemDto>>> =
         withContext(Dispatchers.IO) {
             runCatching {
-                val token = accessToken ?: throw IllegalStateException("Not authenticated with Supabase")
-                val ordersRequest = Request.Builder()
-                    .url("$baseUrl/rest/v1/orders?select=*&order=created_at.desc")
-                    .header("apikey", publishableKey)
-                    .header("Authorization", "Bearer $token")
-                    .header("Accept", "application/json")
-                    .get()
-                    .build()
-
-                val itemsRequest = Request.Builder()
-                    .url("$baseUrl/rest/v1/order_items?select=*&order=created_at.asc")
-                    .header("apikey", publishableKey)
-                    .header("Authorization", "Bearer $token")
-                    .header("Accept", "application/json")
-                    .get()
-                    .build()
-
-                val orders = executeJson<List<OrderDto>>(ordersRequest)
-                val items = executeJson<List<OrderItemDto>>(itemsRequest)
-                orders to items
+                val active = getJson<List<OrderDto>>(
+                    "orders?select=*,order_items(*)&status=in.(preparing,ready,acknowledged)&order=created_at.desc"
+                )
+                val closed = getJson<List<OrderDto>>(
+                    "orders?select=*,order_items(*)&status=in.(picked_up,canceled)&order=updated_at.desc&limit=$RECENT_CLOSED_ORDERS"
+                )
+                val orders = (active + closed).sortedByDescending { it.createdAtMillis }
+                val items = orders.flatMap { it.embeddedItems.orEmpty() }.sortedBy { it.createdAt.orEmpty() }
+                orders.map { it.copy(embeddedItems = null) } to items
             }
         }
 
-    suspend fun createOrder(tableNumber: Int, items: List<CreateOrderItemPayload>, requestId: String): Result<OrderDto> =
+    /** Menu with prices and live stock-based availability. */
+    suspend fun fetchMenu(): Result<List<MenuCatalogDto>> =
+        withContext(Dispatchers.IO) {
+            runCatching { getJson<List<MenuCatalogDto>>("menu_catalog?select=*&order=sort_order.asc") }
+        }
+
+    suspend fun fetchIngredients(): Result<List<IngredientDto>> =
+        withContext(Dispatchers.IO) {
+            runCatching { getJson<List<IngredientDto>>("ingredients?select=id,name,unit,stock,low_stock_level&order=name.asc") }
+        }
+
+    private inline fun <reified T> getJson(pathAndQuery: String): T {
+        val token = accessToken ?: throw IllegalStateException("Not authenticated with Supabase")
+        val request = Request.Builder()
+            .url("$baseUrl/rest/v1/$pathAndQuery")
+            .header("apikey", publishableKey)
+            .header("Authorization", "Bearer $token")
+            .header("Accept", "application/json")
+            .get()
+            .build()
+        return executeJson(request)
+    }
+
+    suspend fun createOrder(
+        tableNumber: Int,
+        items: List<CreateOrderItemPayload>,
+        requestId: String,
+        allergens: List<String>,
+        allergyNotes: String?
+    ): Result<OrderDto> =
         withContext(Dispatchers.IO) {
             runCatching {
                 val body = buildJsonObject {
                     put("p_table_number", tableNumber)
                     put("p_request_id", requestId)
                     put("p_items", json.encodeToJsonElement(items))
+                    put("p_allergens", JsonArray(allergens.map { JsonPrimitive(it) }))
+                    put("p_allergy_notes", allergyNotes)
                 }
                 callRpc<OrderDto>("create_order", body)
             }
@@ -211,6 +239,19 @@ class SupabaseClientService(
                     put("p_station", stationId)
                 }
                 callRpc<List<OrderItemDto>>("accept_station_order", body)
+            }
+        }
+
+    /** Kitchen buttons: sets one station's part of an order to pending / preparing / ready. */
+    suspend fun setStationStatus(orderId: String, stationId: String, status: String): Result<OrderDto> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val body = buildJsonObject {
+                    put("p_order_id", orderId)
+                    put("p_station", stationId)
+                    put("p_status", status)
+                }
+                callRpc<OrderDto>("set_station_status", body)
             }
         }
 
@@ -285,7 +326,9 @@ class SupabaseClientService(
                           "presence": { "key": "" },
                           "postgres_changes": [
                             { "event": "*", "schema": "public", "table": "orders" },
-                            { "event": "*", "schema": "public", "table": "order_items" }
+                            { "event": "*", "schema": "public", "table": "order_items" },
+                            { "event": "*", "schema": "public", "table": "menu_items" },
+                            { "event": "*", "schema": "public", "table": "ingredients" }
                           ]
                         },
                         "access_token": "$token"
@@ -378,6 +421,10 @@ class SupabaseClientService(
         reconnectJob?.cancel()
         webSocket?.close(1000, "Client closed")
         webSocket = null
+    }
+
+    private companion object {
+        const val RECENT_CLOSED_ORDERS = 30
     }
 
     private inline fun <reified T> callRpc(functionName: String, body: JsonObject): T {

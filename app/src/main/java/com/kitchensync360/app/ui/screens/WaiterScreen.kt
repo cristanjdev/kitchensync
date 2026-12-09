@@ -33,6 +33,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.kitchensync360.app.data.RepositorySnapshot
@@ -40,6 +41,7 @@ import com.kitchensync360.app.model.ItemStatus
 import com.kitchensync360.app.model.OrderStatus
 import com.kitchensync360.app.model.OrderWithItems
 import com.kitchensync360.app.model.UNACKNOWLEDGED_TIMEOUT_SECONDS
+import com.kitchensync360.app.ui.components.AllergyAlertBox
 import com.kitchensync360.app.ui.components.OverdueAlertBanner
 import com.kitchensync360.app.ui.components.PlainCard
 import com.kitchensync360.app.ui.components.PlainOutlineButton
@@ -54,6 +56,7 @@ import com.kitchensync360.app.ui.theme.KsAmberWarning
 import com.kitchensync360.app.ui.theme.KsBlueInfo
 import com.kitchensync360.app.ui.theme.KsBlueSurface
 import com.kitchensync360.app.ui.theme.KsBlueText
+import com.kitchensync360.app.ui.theme.KsBackground
 import com.kitchensync360.app.ui.theme.KsBorder
 import com.kitchensync360.app.ui.theme.KsBorderStrong
 import com.kitchensync360.app.ui.theme.KsGreenPrimary
@@ -182,23 +185,27 @@ fun WaiterScreen(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(6.dp))
+                        .clip(RoundedCornerShape(8.dp))
                         .background(KsRedSurface)
-                        .padding(12.dp)
+                        .border(1.dp, KsRedDanger.copy(alpha = 0.55f), RoundedCornerShape(8.dp))
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     Text(
                         text = "Notification Permission Required for Watch & Phone Alerts",
                         style = MaterialTheme.typography.labelLarge,
                         fontWeight = FontWeight.Bold,
-                        color = KsRedText
+                        color = KsRedText,
+                        textAlign = TextAlign.Center
                     )
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
                         text = "Android notifications are currently blocked. Ready alerts cannot reach this phone or your paired Wear OS watch until notifications are enabled.",
                         style = MaterialTheme.typography.bodyMedium,
-                        color = KsTextPrimary
+                        color = KsTextPrimary,
+                        textAlign = TextAlign.Center
                     )
-                    Spacer(modifier = Modifier.height(8.dp))
+                    Spacer(modifier = Modifier.height(10.dp))
                     PlainOutlineButton(
                         text = "Enable Notifications",
                         onClick = onRequestNotificationPermission,
@@ -212,14 +219,17 @@ fun WaiterScreen(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(6.dp))
+                        .clip(RoundedCornerShape(8.dp))
                         .background(KsGreenSurface)
-                        .padding(horizontal = 12.dp, vertical = 8.dp)
+                        .border(1.dp, KsGreenPrimary.copy(alpha = 0.45f), RoundedCornerShape(8.dp))
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    contentAlignment = Alignment.Center
                 ) {
                     Text(
                         text = snapshot.phase1WatchStatus,
                         style = MaterialTheme.typography.labelLarge,
-                        color = KsGreenText
+                        color = KsGreenText,
+                        textAlign = TextAlign.Center
                     )
                 }
             }
@@ -232,10 +242,13 @@ fun WaiterScreen(
                 OverdueAlertBanner(
                     overdueOrders = overduePickupOrders,
                     nowEpochMillis = nowEpochMillis,
-                    compactLabel = "Confirm",
-                    expandedLabel = "Ready for Confirmation",
+                    title = if (overduePickupOrders.size == 1) {
+                        "1 Order Ready to Serve"
+                    } else {
+                        "${overduePickupOrders.size} Orders Ready to Serve"
+                    },
                     actionLabel = if (selectedFilter != WaiterQueueFilter.PICKUP_QUEUE) {
-                        "Pickup"
+                        "Show Pickup"
                     } else {
                         null
                     },
@@ -243,7 +256,8 @@ fun WaiterScreen(
                         { selectedFilter = WaiterQueueFilter.PICKUP_QUEUE }
                     } else {
                         null
-                    }
+                    },
+                    onTableClick = { selectedFilter = WaiterQueueFilter.PICKUP_QUEUE }
                 )
             }
 
@@ -251,8 +265,13 @@ fun WaiterScreen(
 
             // Equal-Height Filter Tabs with Status-Highlighted Counts (no text truncation)
             Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(KsBackground)
+                    .border(1.dp, KsBorder, RoundedCornerShape(8.dp))
+                    .padding(3.dp),
+                horizontalArrangement = Arrangement.spacedBy(3.dp)
             ) {
                 WaiterQueueFilter.entries.forEach { filter ->
                     val isSelected = selectedFilter == filter
@@ -270,14 +289,9 @@ fun WaiterScreen(
                     Box(
                         modifier = Modifier
                             .weight(1f)
-                            .height(38.dp)
+                            .height(36.dp)
                             .clip(RoundedCornerShape(6.dp))
-                            .background(if (isSelected) KsSurfaceElevated else KsSurfaceSubtle)
-                            .border(
-                                1.dp,
-                                if (isSelected) KsGreenPrimary else KsBorderStrong,
-                                RoundedCornerShape(6.dp)
-                            )
+                            .background(if (isSelected) KsSurfaceElevated else Color.Transparent)
                             .clickable { selectedFilter = filter }
                             .padding(horizontal = 8.dp),
                         contentAlignment = Alignment.Center
@@ -391,11 +405,45 @@ private fun WaiterOrderCard(
         else -> KsBorder
     }
 
+    val footerColor = when {
+        isOverdue -> KsRedSurface
+        order.orderStatus == OrderStatus.READY -> KsGreenSurface
+        order.orderStatus == OrderStatus.ACKNOWLEDGED -> KsBlueSurface
+        else -> Color.Black.copy(alpha = 0.24f)
+    }
+    val hasAction = order.orderStatus == OrderStatus.READY || order.orderStatus == OrderStatus.ACKNOWLEDGED
+
     PlainCard(
         modifier = Modifier.fillMaxHeight(),
         borderColor = borderColor,
         accentStripeColor = stripeColor,
-        contentPadding = PaddingValues(14.dp)
+        contentPadding = PaddingValues(14.dp),
+        footerColor = footerColor,
+        footer = if (hasAction) {
+            {
+                if (order.orderStatus == OrderStatus.READY) {
+                    PlainPrimaryButton(
+                        text = if (isPendingWrite) "Acknowledging…" else "Acknowledge",
+                        onClick = onAcknowledge,
+                        enabled = !isPendingWrite,
+                        containerColor = KsGreenPrimary,
+                        minHeight = 44.dp,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                } else {
+                    PlainPrimaryButton(
+                        text = if (isPendingWrite) "Saving…" else "Mark Picked Up",
+                        onClick = onMarkPickedUp,
+                        enabled = !isPendingWrite,
+                        containerColor = KsBlueInfo,
+                        minHeight = 44.dp,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            }
+        } else {
+            null
+        }
     ) {
         // Card Header: Table Number, Order #, Status Pill
         Row(
@@ -441,11 +489,11 @@ private fun WaiterOrderCard(
             }
 
             val (badgeBg, badgeBorder, badgeText, badgeLabel) = when {
-                isOverdue -> listOf(KsRedSurface, KsRedDanger, KsRedText, "OVERDUE")
-                order.orderStatus == OrderStatus.READY -> listOf(KsGreenSurface, KsGreenPrimary, KsGreenText, "ORDER READY")
-                order.orderStatus == OrderStatus.ACKNOWLEDGED -> listOf(KsBlueSurface, KsBlueInfo, KsBlueText, "GO COLLECT")
-                order.orderStatus == OrderStatus.PREPARING -> listOf(KsAmberSurface, KsAmberWarning, KsAmberText, "COOKING")
-                else -> listOf(KsSurfaceSubtle, KsBorderStrong, KsTextSecondary, "PICKED UP")
+                isOverdue -> listOf(KsRedSurface, KsRedDanger, KsRedText, "Overdue")
+                order.orderStatus == OrderStatus.READY -> listOf(KsGreenSurface, KsGreenPrimary, KsGreenText, "Order Ready")
+                order.orderStatus == OrderStatus.ACKNOWLEDGED -> listOf(KsBlueSurface, KsBlueInfo, KsBlueText, "Go Collect")
+                order.orderStatus == OrderStatus.PREPARING -> listOf(KsAmberSurface, KsAmberWarning, KsAmberText, "Preparing")
+                else -> listOf(KsSurfaceSubtle, KsBorderStrong, KsTextSecondary, "Picked Up")
             }
 
             Box(
@@ -462,6 +510,11 @@ private fun WaiterOrderCard(
                     color = badgeText as Color
                 )
             }
+        }
+
+        order.allergySummary?.let { allergies ->
+            Spacer(modifier = Modifier.height(8.dp))
+            AllergyAlertBox(summary = allergies)
         }
 
         Spacer(modifier = Modifier.height(10.dp))
@@ -513,7 +566,9 @@ private fun WaiterOrderCard(
             Text(
                 text = "Saving to Backend…",
                 style = MaterialTheme.typography.labelLarge,
-                color = KsAmberText
+                color = KsAmberText,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth()
             )
         }
 
@@ -522,56 +577,20 @@ private fun WaiterOrderCard(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(4.dp))
+                    .clip(RoundedCornerShape(8.dp))
                     .background(KsRedSurface)
-                    .padding(10.dp)
+                    .border(1.dp, KsRedDanger.copy(alpha = 0.5f), RoundedCornerShape(8.dp))
+                    .padding(horizontal = 12.dp, vertical = 9.dp),
+                contentAlignment = Alignment.Center
             ) {
                 Text(
                     text = "Not Saved: $failedWriteMessage",
                     style = MaterialTheme.typography.bodyMedium,
-                    color = KsRedText
+                    color = KsRedText,
+                    textAlign = TextAlign.Center
                 )
             }
         }
 
-        Spacer(modifier = Modifier.weight(1f, fill = true))
-
-        // Primary Action Button pinned to bottom of equal-height cards
-        if (order.orderStatus == OrderStatus.READY || order.orderStatus == OrderStatus.ACKNOWLEDGED) {
-            Spacer(modifier = Modifier.height(12.dp))
-            when (order.orderStatus) {
-                OrderStatus.READY -> {
-                    PlainPrimaryButton(
-                        text = if (isPendingWrite) {
-                            "Confirming Acknowledgment…"
-                        } else {
-                            "Acknowledge Order (Table ${order.tableNumber})"
-                        },
-                        onClick = onAcknowledge,
-                        enabled = !isPendingWrite,
-                        containerColor = KsGreenPrimary,
-                        minHeight = 44.dp,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
-
-                OrderStatus.ACKNOWLEDGED -> {
-                    PlainPrimaryButton(
-                        text = if (isPendingWrite) {
-                            "Confirming Pickup…"
-                        } else {
-                            "Confirm Picked Up (Table ${order.tableNumber})"
-                        },
-                        onClick = onMarkPickedUp,
-                        enabled = !isPendingWrite,
-                        containerColor = KsBlueInfo,
-                        minHeight = 44.dp,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
-
-                else -> Unit
-            }
-        }
     }
 }

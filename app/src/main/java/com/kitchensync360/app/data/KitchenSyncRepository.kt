@@ -6,6 +6,10 @@ import com.kitchensync360.app.model.AppRole
 import com.kitchensync360.app.model.ConnectionMode
 import com.kitchensync360.app.model.CreateOrderItemPayload
 import com.kitchensync360.app.model.DEMO_RESTAURANT_ID
+import com.kitchensync360.app.model.IngredientDto
+import com.kitchensync360.app.model.KitchenStatus
+import com.kitchensync360.app.model.MenuItem
+import com.kitchensync360.app.model.PresetMenu
 import com.kitchensync360.app.model.ItemStatus
 import com.kitchensync360.app.model.OrderDto
 import com.kitchensync360.app.model.OrderItemDto
@@ -62,7 +66,11 @@ data class RepositorySnapshot(
     val notificationPermissionGranted: Boolean = true,
     val notificationsEnabledOnDevice: Boolean = true,
     val phase1WatchStatus: String? = null,
-    val lastSyncedAtEpochMillis: Long = System.currentTimeMillis()
+    val lastSyncedAtEpochMillis: Long = System.currentTimeMillis(),
+    /** Menu with prices and stock-based availability (cloud), or the built-in menu offline. */
+    val menu: List<MenuItem> = PresetMenu.items,
+    /** Ingredients at or below their low-stock level; loaded for the Controller only. */
+    val lowStockIngredients: List<IngredientDto> = emptyList()
 )
 
 class KitchenSyncRepository private constructor(
@@ -88,6 +96,8 @@ class KitchenSyncRepository private constructor(
     private val snapshotRequestSeq = java.util.concurrent.atomic.AtomicLong(0)
     private val snapshotApplyLock = Any()
     private var lastAppliedSnapshotSeq = 0L
+    @Volatile
+    private var lastCatalogFetchAt = 0L
 
     private val _state = MutableStateFlow(RepositorySnapshot())
     val state: StateFlow<RepositorySnapshot> = _state.asStateFlow()
@@ -371,6 +381,7 @@ class KitchenSyncRepository private constructor(
         // 1. Initial snapshot fetch
         scope.launch {
             fetchCloudSnapshotInternal()
+            refreshCatalog(force = true)
         }
 
         // 2. Realtime subscription + reconnect recovery
@@ -384,6 +395,7 @@ class KitchenSyncRepository private constructor(
             onChangeNotification = {
                 scope.launch {
                     fetchCloudSnapshotInternal()
+                    refreshCatalog(force = false)
                 }
             }
         )
@@ -393,6 +405,7 @@ class KitchenSyncRepository private constructor(
             while (isActive && _state.value.connectionMode == ConnectionMode.SUPABASE_CLOUD) {
                 delay(3_000L)
                 fetchCloudSnapshotInternal()
+                if (System.currentTimeMillis() - lastCatalogFetchAt > CATALOG_POLL_MS) refreshCatalog(force = true)
             }
         }
     }
@@ -430,6 +443,26 @@ class KitchenSyncRepository private constructor(
         }
     }
 
+    /**
+     * Menu prices/availability and, for the Controller, low-stock ingredients. Realtime events
+     * trigger it too, so it is throttled; failures keep the last known values.
+     */
+    private suspend fun refreshCatalog(force: Boolean) {
+        val now = System.currentTimeMillis()
+        if (!force && now - lastCatalogFetchAt < CATALOG_MIN_INTERVAL_MS) return
+        lastCatalogFetchAt = now
+        supabaseClient.fetchMenu().onSuccess { rows ->
+            if (rows.isNotEmpty()) _state.update { it.copy(menu = rows.map { row -> row.toMenuItem() }) }
+        }
+        if (_state.value.currentUser?.appRole == AppRole.CONTROLLER) {
+            supabaseClient.fetchIngredients().onSuccess { rows ->
+                _state.update { it.copy(lowStockIngredients = rows.filter { ing -> ing.isLow }) }
+            }
+        } else if (_state.value.lowStockIngredients.isNotEmpty()) {
+            _state.update { it.copy(lowStockIngredients = emptyList()) }
+        }
+    }
+
     private suspend fun fetchCloudSnapshotInternal() {
         // Polls, realtime events and post-write refreshes overlap. Apply a snapshot only if
         // no later-started request has already been applied, so stale responses cannot
@@ -457,9 +490,12 @@ class KitchenSyncRepository private constructor(
             reconcileNotificationsIfNeeded(combined, _state.value.currentUser)
         }.onFailure { error ->
             val raw = error.message.orEmpty()
+            android.util.Log.w("KitchenSync360", "Cloud snapshot failed: ${error.javaClass.simpleName}: ${raw.take(300)}")
             val friendlyMessage = when {
                 raw.contains("JWT", ignoreCase = true) ||
                     raw.contains("expired", ignoreCase = true) ||
+                    raw.contains("refresh token", ignoreCase = true) ||
+                    raw.contains("refresh_token", ignoreCase = true) ||
                     raw.contains("401") ->
                     "Session expired — tap Sync or sign in again to resume live updates."
                 else ->
@@ -482,8 +518,11 @@ class KitchenSyncRepository private constructor(
     fun createOrder(
         tableNumber: Int,
         draftItems: List<CreateOrderItemPayload>,
+        allergens: List<String> = emptyList(),
+        allergyNotes: String? = null,
         onSuccess: () -> Unit = {}
     ) {
+        val notes = allergyNotes?.trim()?.take(300)?.takeIf { it.isNotEmpty() }
         if (!creatingOrder.compareAndSet(false, true)) return
         _state.update { it.copy(isCreatingOrder = true) }
         scope.launch {
@@ -504,16 +543,18 @@ class KitchenSyncRepository private constructor(
 
                 if (_state.value.connectionMode == ConnectionMode.SUPABASE_CLOUD) {
                     // Keep the request identity across uncertain failures and process restarts.
-                    val fingerprint = user.id + ":" + tableNumber + ":" + json.encodeToString(draftItems)
+                    val fingerprint = user.id + ":" + tableNumber + ":" + json.encodeToString(draftItems) +
+                        ":" + allergens.sorted().joinToString(",") + ":" + notes.orEmpty()
                     val requestId = if (prefs.getString("create_fingerprint", null) == fingerprint) {
                         prefs.getString("create_request_id", null) ?: UUID.randomUUID().toString()
                     } else UUID.randomUUID().toString()
                     prefs.edit().putString("create_fingerprint", fingerprint)
                         .putString("create_request_id", requestId).commit()
-                    val res = supabaseClient.createOrder(tableNumber, draftItems, requestId)
+                    val res = supabaseClient.createOrder(tableNumber, draftItems, requestId, allergens, notes)
                     res.onSuccess {
                         prefs.edit().remove("create_fingerprint").remove("create_request_id").commit()
                         fetchCloudSnapshotInternal()
+                        refreshCatalog(force = true)
                         onSuccess()
                     }.onFailure { err ->
                         postError("Failed to Create Order: ${err.message}")
@@ -524,6 +565,8 @@ class KitchenSyncRepository private constructor(
                         val nowIso = Instant.now().toString()
                         val newOrderId = UUID.randomUUID().toString()
                         val waiterId = PresetAccounts.accounts.first { it.role == AppRole.WAITER }.userId
+                        val priceById = PresetMenu.items.associateBy { it.id }
+                        val prepMinutes = draftItems.maxOfOrNull { priceById[it.menuItemId]?.prepMinutes ?: 10 } ?: 10
                         val newOrder = OrderDto(
                             id = newOrderId,
                             orderNumber = store.nextOrderNumber,
@@ -532,7 +575,11 @@ class KitchenSyncRepository private constructor(
                             assignedWaiterId = waiterId,
                             status = OrderStatus.PREPARING.id,
                             createdAt = nowIso,
-                            updatedAt = nowIso
+                            updatedAt = nowIso,
+                            totalAmount = draftItems.sumOf { (priceById[it.menuItemId]?.price ?: 0.0) * it.quantity },
+                            allergens = allergens.distinct().sorted(),
+                            allergyNotes = notes,
+                            estimatedReadyAt = Instant.now().plusSeconds(prepMinutes * 60L).toString()
                         )
                         val newItems = draftItems.map { payload ->
                             OrderItemDto(
@@ -545,7 +592,8 @@ class KitchenSyncRepository private constructor(
                                 station = payload.station,
                                 status = ItemStatus.PENDING.id,
                                 createdAt = nowIso,
-                                updatedAt = nowIso
+                                updatedAt = nowIso,
+                                unitPrice = priceById[payload.menuItemId]?.price ?: 0.0
                             )
                         }
                         val updatedStore = store.copy(
@@ -664,6 +712,68 @@ class KitchenSyncRepository private constructor(
                 }
             } catch (e: Exception) {
                 postError(e.message ?: "Failed to accept order.")
+            } finally {
+                markOrderPending(orderId, false)
+            }
+        }
+    }
+
+    /**
+     * Kitchen buttons (Pending / Preparing / Ready to Serve) for one station's part of an order.
+     * The order becomes Ready, alerting the waiter, once every station is Ready to Serve.
+     */
+    fun setStationStatus(orderId: String, station: StationType, status: KitchenStatus) {
+        scope.launch {
+            val user = _state.value.currentUser
+            if (user == null || user.appRole != AppRole.KITCHEN) {
+                postError("Forbidden: Only the Kitchen role can update station status.")
+                return@launch
+            }
+            markOrderPending(orderId, true)
+            try {
+                if (_state.value.connectionMode == ConnectionMode.SUPABASE_CLOUD) {
+                    supabaseClient.setStationStatus(orderId, station.id, status.id)
+                        .onSuccess { fetchCloudSnapshotInternal() }
+                        .onFailure { err -> postError("Could Not Update ${station.displayName}: ${err.message}") }
+                } else {
+                    localMutex.withLock {
+                        val store = loadLocalStore()
+                        val order = store.orders.firstOrNull { it.id == orderId }
+                            ?: throw IllegalStateException("Order not found.")
+                        if (order.orderStatus == OrderStatus.CANCELED) throw IllegalStateException("This order was canceled.")
+                        if (order.orderStatus != OrderStatus.PREPARING) {
+                            if (status == KitchenStatus.READY) return@withLock
+                            throw IllegalStateException("Order is already Ready to Serve and cannot be changed.")
+                        }
+                        val nowIso = Instant.now().toString()
+                        val items = store.items.map { item ->
+                            if (item.orderId != orderId || item.stationType != station || item.status == status.id) item
+                            else item.copy(
+                                status = status.id,
+                                preparingAt = if (status == KitchenStatus.PENDING) null else item.preparingAt ?: nowIso,
+                                readyAt = if (status == KitchenStatus.READY) item.readyAt ?: nowIso else null,
+                                updatedAt = nowIso
+                            )
+                        }
+                        val orderItems = items.filter { it.orderId == orderId }
+                        val allReady = orderItems.isNotEmpty() && orderItems.all { it.itemStatus == ItemStatus.READY }
+                        val anyStarted = orderItems.any { it.itemStatus != ItemStatus.PENDING }
+                        val orders = store.orders.map {
+                            if (it.id != orderId) it
+                            else it.copy(
+                                status = if (allReady) OrderStatus.READY.id else it.status,
+                                readyAt = if (allReady) it.readyAt ?: nowIso else it.readyAt,
+                                preparingAt = if (anyStarted) it.preparingAt ?: nowIso else null,
+                                updatedAt = nowIso
+                            )
+                        }
+                        val updatedStore = store.copy(orders = orders, items = items)
+                        saveLocalStore(updatedStore)
+                        publishLocalStore(updatedStore)
+                    }
+                }
+            } catch (e: Exception) {
+                postError(e.message ?: "Could not update station status.")
             } finally {
                 markOrderPending(orderId, false)
             }
@@ -1276,6 +1386,8 @@ class KitchenSyncRepository private constructor(
     }
 
     companion object {
+        private const val CATALOG_MIN_INTERVAL_MS = 2_000L
+        private const val CATALOG_POLL_MS = 30_000L
         private const val PREFS_NAME = "kitchensync360_prefs"
         private const val LOCAL_STORE_FILENAME = "kitchensync360_local_store_v1.json"
 

@@ -1,11 +1,21 @@
 package com.kitchensync360.app.ui.screens
 
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.imePadding
+import com.kitchensync360.app.ui.theme.KsSurface
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.Dialog
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -33,6 +43,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -48,15 +59,20 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.kitchensync360.app.data.RepositorySnapshot
+import com.kitchensync360.app.model.Allergen
 import com.kitchensync360.app.model.CreateOrderItemPayload
+import com.kitchensync360.app.model.MenuItem
+import com.kitchensync360.app.model.formatPeso
 import com.kitchensync360.app.model.ItemStatus
 import com.kitchensync360.app.model.OrderStatus
 import com.kitchensync360.app.model.OrderWithItems
-import com.kitchensync360.app.model.PresetMenu
 import com.kitchensync360.app.model.StationSummaryState
 import com.kitchensync360.app.model.StationType
 import com.kitchensync360.app.model.UNACKNOWLEDGED_TIMEOUT_SECONDS
+import com.kitchensync360.app.ui.components.AllergyAlertBox
 import com.kitchensync360.app.ui.components.ConfirmMetaCell
+import com.kitchensync360.app.ui.components.EstimatedReadyText
+import com.kitchensync360.app.ui.components.WaitTrackerRow
 import com.kitchensync360.app.ui.components.ConfirmNoticeBlock
 import com.kitchensync360.app.ui.components.ConfirmSummaryCard
 import com.kitchensync360.app.ui.components.OverdueAlertBanner
@@ -110,7 +126,7 @@ private data class DashboardSection(
 @Composable
 fun DashboardScreen(
     snapshot: RepositorySnapshot,
-    onCreateOrder: (tableNumber: Int, items: List<CreateOrderItemPayload>) -> Unit,
+    onCreateOrder: (tableNumber: Int, items: List<CreateOrderItemPayload>, allergens: List<String>, allergyNotes: String?) -> Unit,
     onCancelOrder: (orderId: String) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -152,6 +168,7 @@ fun DashboardScreen(
             .padding(horizontal = 16.dp)
     ) {
         val columnCount = responsiveColumnCount(maxWidth)
+        val wideFilterTabs = maxWidth >= 600.dp
 
         Column(modifier = Modifier.fillMaxSize()) {
             Spacer(modifier = Modifier.height(12.dp))
@@ -194,10 +211,13 @@ fun DashboardScreen(
                 OverdueAlertBanner(
                     overdueOrders = overdueOrders,
                     nowEpochMillis = nowEpochMillis,
-                    compactLabel = "Waiting",
-                    expandedLabel = "Waiting for Waiter",
+                    title = if (overdueOrders.size == 1) {
+                        "1 Order Ready, No Waiter Yet"
+                    } else {
+                        "${overdueOrders.size} Orders Ready, No Waiter Yet"
+                    },
                     actionLabel = if (selectedFilter != DashboardFilter.READY) {
-                        "Ready (${readyOrders.size})"
+                        "Show Ready (${readyOrders.size})"
                     } else {
                         null
                     },
@@ -205,66 +225,67 @@ fun DashboardScreen(
                         { selectedFilter = DashboardFilter.READY }
                     } else {
                         null
-                    }
+                    },
+                    onTableClick = { selectedFilter = DashboardFilter.READY }
                 )
             }
 
             Spacer(modifier = Modifier.height(12.dp))
 
-            // Scrollable Filter Pills with Status-Highlighted Counts
-            Row(
+            // Filter tabs in a grid (3 per row) so every tab is visible without sideways scrolling.
+            val filterCount: (DashboardFilter) -> Int = { filter ->
+                when (filter) {
+                    DashboardFilter.ALL -> nonCanceledOrders.size
+                    DashboardFilter.PREPARING -> preparingOrders.size
+                    DashboardFilter.READY -> readyOrders.size
+                    DashboardFilter.ACKNOWLEDGED -> acknowledgedOrders.size
+                    DashboardFilter.PICKED_UP -> pickedUpOrders.size
+                }
+            }
+            val tabsPerRow = if (wideFilterTabs) DashboardFilter.entries.size else 3
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(KsBackground)
+                    .border(1.dp, KsBorder, RoundedCornerShape(8.dp))
+                    .padding(3.dp),
+                verticalArrangement = Arrangement.spacedBy(3.dp)
             ) {
-                DashboardFilter.entries.forEach { filter ->
-                    val count = when (filter) {
-                        DashboardFilter.ALL -> nonCanceledOrders.size
-                        DashboardFilter.PREPARING -> preparingOrders.size
-                        DashboardFilter.READY -> readyOrders.size
-                        DashboardFilter.ACKNOWLEDGED -> acknowledgedOrders.size
-                        DashboardFilter.PICKED_UP -> pickedUpOrders.size
-                    }
-                    val isSelected = selectedFilter == filter
-                    val hasOverdueInTab = (filter == DashboardFilter.READY || filter == DashboardFilter.ALL) &&
-                        overdueOrders.isNotEmpty()
-                    val (pillTextColor, pillBgColor) = statusHighlightColors(
-                        status = filter.matchingStatus,
-                        isOverdue = hasOverdueInTab
-                    )
-
-                    Box(
-                        modifier = Modifier
-                            .height(36.dp)
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(if (isSelected) KsSurfaceElevated else KsSurfaceSubtle)
-                            .border(
-                                width = 1.dp,
-                                color = when {
-                                    isSelected -> KsGreenPrimary
-                                    hasOverdueInTab -> KsRedDanger
-                                    else -> KsBorderStrong
-                                },
-                                shape = RoundedCornerShape(6.dp)
-                            )
-                            .clickable { selectedFilter = filter }
-                            .padding(horizontal = 10.dp),
-                        contentAlignment = Alignment.Center
+                DashboardFilter.entries.chunked(tabsPerRow).forEach { rowFilters ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(3.dp)
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(
-                                text = filter.label,
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
-                                color = if (isSelected) KsTextPrimary else KsTextSecondary
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            StatusCountPill(
-                                count = count,
-                                textColor = pillTextColor,
-                                backgroundColor = pillBgColor
-                            )
+                        rowFilters.forEach { filter ->
+                            val isSelected = selectedFilter == filter
+                            val (pillTextColor, pillBgColor) = statusHighlightColors(status = filter.matchingStatus)
+                            Row(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(36.dp)
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(if (isSelected) KsSurfaceElevated else Color.Transparent)
+                                    .clickable { selectedFilter = filter }
+                                    .padding(horizontal = 4.dp),
+                                horizontalArrangement = Arrangement.Center,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = filter.label,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                                    color = if (isSelected) KsTextPrimary else KsTextSecondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Spacer(modifier = Modifier.width(5.dp))
+                                StatusCountPill(
+                                    count = filterCount(filter),
+                                    textColor = pillTextColor,
+                                    backgroundColor = pillBgColor
+                                )
+                            }
                         }
                     }
                 }
@@ -378,9 +399,10 @@ fun DashboardScreen(
 
     if (showCreateOrderModal) {
         CreateOrderModal(
+            menu = snapshot.menu,
             onDismiss = { showCreateOrderModal = false },
-            onSubmit = { tableNumber, items ->
-                onCreateOrder(tableNumber, items)
+            onSubmit = { tableNumber, items, allergens, allergyNotes ->
+                onCreateOrder(tableNumber, items, allergens, allergyNotes)
                 showCreateOrderModal = false
             }
         )
@@ -442,11 +464,45 @@ private fun DashboardOrderCard(
         else -> KsBorder
     }
 
+    // Footer band takes the colour of the order's column (like the web board).
+    val footerColor = when {
+        isOverdue -> KsRedSurface
+        order.orderStatus == OrderStatus.READY -> KsGreenSurface
+        order.orderStatus == OrderStatus.ACKNOWLEDGED -> KsBlueSurface
+        order.orderStatus == OrderStatus.PREPARING -> KsAmberSurface
+        else -> Color.Black.copy(alpha = 0.24f)
+    }
+
     PlainCard(
         modifier = Modifier.fillMaxHeight(),
         borderColor = borderColor,
         accentStripeColor = stripeColor,
-        contentPadding = PaddingValues(14.dp)
+        contentPadding = PaddingValues(14.dp),
+        footerColor = footerColor,
+        footer = {
+            if (orderWithItems.canCancel) {
+                PlainOutlineButton(
+                    text = if (isPending) "Canceling…" else "Cancel Order",
+                    onClick = onRequestCancel,
+                    enabled = !isPending,
+                    borderColor = KsRedDanger.copy(alpha = 0.55f),
+                    textColor = KsRedText,
+                    minHeight = 34.dp
+                )
+            } else {
+                Spacer(modifier = Modifier.width(1.dp))
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(text = "Total", style = MaterialTheme.typography.labelLarge, color = KsTextMuted)
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = formatPeso(order.totalAmount),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = KsTextPrimary
+                )
+            }
+        }
     ) {
         // Row 1: Table Number, Order #, Elapsed / Timing Badge
         Row(
@@ -499,14 +555,22 @@ private fun DashboardOrderCard(
             )
         }
 
-        // Row 2: Flat 3-Station Readiness Strip (hidden for already Picked Up history cards)
-        if (order.orderStatus != OrderStatus.PICKED_UP) {
+        order.allergySummary?.let { allergies ->
+            Spacer(modifier = Modifier.height(8.dp))
+            AllergyAlertBox(summary = allergies)
+        }
+
+        // Row 2: Station Readiness Strip for the stations this order needs (hidden once Picked Up)
+        val requiredStations = StationType.entries.filter {
+            orderWithItems.stationSummary(it) != StationSummaryState.NOT_REQUIRED
+        }
+        if (order.orderStatus != OrderStatus.PICKED_UP && requiredStations.isNotEmpty()) {
             Spacer(modifier = Modifier.height(10.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                StationType.entries.forEach { station ->
+                requiredStations.forEach { station ->
                     val summary = orderWithItems.stationSummary(station)
                     val labelColor = when (summary) {
                         StationSummaryState.READY -> KsGreenText
@@ -592,30 +656,24 @@ private fun DashboardOrderCard(
                         fontWeight = FontWeight.Medium,
                         color = metaColor
                     )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = formatPeso(item.lineTotal),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = KsTextSecondary
+                    )
                 }
             }
         }
 
-        // Push footer to card bottom so multi-column cards align evenly
-        Spacer(modifier = Modifier.weight(1f, fill = true))
-
-        // Row 4: Bordered Cancel Order Button (opens detailed confirmation modal)
-        if (orderWithItems.canCancel) {
-            Spacer(modifier = Modifier.height(10.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End
-            ) {
-                PlainOutlineButton(
-                    text = if (isPending) "Canceling…" else "Cancel Order",
-                    onClick = onRequestCancel,
-                    enabled = !isPending,
-                    borderColor = KsRedDanger.copy(alpha = 0.55f),
-                    textColor = KsRedText,
-                    minHeight = 36.dp
-                )
-            }
-        }
+        // Row 4: Waiting-time tracker + estimate + order total
+        Spacer(modifier = Modifier.height(10.dp))
+        WaitTrackerRow(orderWithItems = orderWithItems, nowEpochMillis = nowEpochMillis)
+        EstimatedReadyText(
+            orderWithItems = orderWithItems,
+            nowEpochMillis = nowEpochMillis,
+            modifier = Modifier.padding(top = 4.dp)
+        )
     }
 }
 
@@ -686,7 +744,7 @@ private fun CancelOrderConfirmModal(
     }
 
     val statusImpact = when (order.orderStatus) {
-        OrderStatus.PREPARING -> "Removes this ticket from active Grill, Fryer, and Pastry displays immediately."
+        OrderStatus.PREPARING -> "Removes this ticket from every active station display immediately."
         OrderStatus.READY -> "Clears the active ready alert from the waiter phone and paired Wear OS watch."
         OrderStatus.ACKNOWLEDGED -> "The waiter already acknowledged this alert. Notify them directly if items were already plated."
         else -> "This ticket will be closed and removed from active displays."
@@ -783,560 +841,727 @@ private fun CancelOrderConfirmModal(
     }
 }
 
+private enum class OrderPane(val label: String) { TABLE("Table"), MENU("Menu"), ALLERGIES("Allergies"), TICKET("Ticket") }
+
+/**
+ * Full-screen New Order (same layout as the web dashboard): Table, Menu, Allergies and Ticket
+ * panes. On phones they are steps; on wide screens the ticket stays beside the other panes.
+ */
 @Composable
 private fun CreateOrderModal(
+    menu: List<MenuItem>,
     onDismiss: () -> Unit,
-    onSubmit: (tableNumber: Int, items: List<CreateOrderItemPayload>) -> Unit
+    onSubmit: (tableNumber: Int, items: List<CreateOrderItemPayload>, allergens: List<String>, allergyNotes: String?) -> Unit
 ) {
-    var tableNumberText by remember { mutableStateOf("12") }
-    var stationFilter by remember { mutableStateOf<StationType?>(null) }
+    var tableNumber by remember { mutableStateOf<Int?>(null) }
+    var customTableText by remember { mutableStateOf("") }
+    var activeStation by remember { mutableStateOf(StationType.GRILL) }
+    var pane by remember { mutableStateOf(OrderPane.TABLE) }
     val quantities = remember { mutableStateMapOf<String, Int>() }
     var validationError by remember { mutableStateOf<String?>(null) }
+    val selectedAllergens = remember { mutableStateListOf<String>() }
+    var allergyNotes by remember { mutableStateOf("") }
 
-    val quickTables = (1..20).toList()
-    val selectedMenuEntries = PresetMenu.items.filter { (quantities[it.id] ?: 0) > 0 }
+    val selectedMenuEntries = menu.filter { (quantities[it.id] ?: 0) > 0 }
+    val orderTotal = selectedMenuEntries.sumOf { it.price * (quantities[it.id] ?: 0) }
     val totalSelectedItems = selectedMenuEntries.sumOf { quantities[it.id] ?: 0 }
-    val activeStationCount = selectedMenuEntries.map { it.station }.distinct().size
-    val parsedTable = tableNumberText.toIntOrNull()
-    val hasValidTable = parsedTable != null && parsedTable in 1..999
+    val allergyCount = selectedAllergens.size + if (allergyNotes.isNotBlank()) 1 else 0
 
-    PlainModalDialog(
-        title = "New Table Order",
-        subtitle = "Tap a table number and tap any dish below to build the ticket.",
-        headerIcon = null,
-        onDismiss = onDismiss
+    fun addOne(item: MenuItem) {
+        val qty = quantities[item.id] ?: 0
+        if (qty < item.maxOrderQuantity) {
+            quantities[item.id] = qty + 1
+            validationError = null
+        } else {
+            validationError = if (item.maxOrderQuantity == 0) "${item.label} Is Not Available Right Now."
+            else "Only ${item.maxOrderQuantity} ${item.label} Left in Stock."
+        }
+    }
+    fun removeOne(item: MenuItem) {
+        val next = (quantities[item.id] ?: 0) - 1
+        if (next <= 0) quantities.remove(item.id) else quantities[item.id] = next
+        validationError = null
+    }
+    fun clearTicket() {
+        quantities.clear()
+        validationError = null
+    }
+    fun submit() {
+        val tableNum = tableNumber
+        val payloads = selectedMenuEntries.map { item ->
+            CreateOrderItemPayload(
+                menuItemId = item.id,
+                menuLabel = item.label,
+                quantity = quantities[item.id] ?: 1,
+                station = item.station.id
+            )
+        }
+        when {
+            tableNum == null || tableNum !in 1..999 -> {
+                validationError = "Select a Table First."
+                pane = OrderPane.TABLE
+            }
+            payloads.isEmpty() -> {
+                validationError = "Add at Least One Dish or Drink."
+                pane = OrderPane.MENU
+            }
+            else -> onSubmit(tableNum, payloads, selectedAllergens.toList(), allergyNotes.trim().ifEmpty { null })
+        }
+    }
+
+    // Dialog windows don't receive the navigation-bar inset here, so read it from the activity window.
+    val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
-        Column(modifier = Modifier.fillMaxWidth()) {
-            // 1. Unified Touch Table Selection Bar (Stepper + Tables 1..20)
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(6.dp),
-                color = KsBackground,
-                border = BorderStroke(1.dp, KsBorder)
+        Surface(modifier = Modifier.fillMaxSize(), color = KsBackground) {
+            BoxWithConstraints(
+                modifier = Modifier.fillMaxSize()
             ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 8.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(32.dp)
-                            .clip(RoundedCornerShape(5.dp))
-                            .background(KsSurfaceElevated)
-                            .border(1.dp, KsBorderStrong, RoundedCornerShape(5.dp))
-                            .clickable {
-                                val next = ((parsedTable ?: 1) - 1).coerceIn(1, 999)
-                                tableNumberText = next.toString()
-                                validationError = null
-                            },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = "−",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = KsTextPrimary
-                        )
-                    }
-
-                    Row(
-                        modifier = Modifier
-                            .height(32.dp)
-                            .width(60.dp)
-                            .clip(RoundedCornerShape(5.dp))
-                            .background(KsSurfaceElevated)
-                            .border(
-                                1.dp,
-                                if (hasValidTable) KsBorderStrong else KsRedDanger,
-                                RoundedCornerShape(5.dp)
-                            )
-                            .padding(horizontal = 7.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "#",
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.SemiBold,
-                            color = KsTextMuted
-                        )
-                        Spacer(modifier = Modifier.width(2.dp))
-                        BasicTextField(
-                            value = tableNumberText,
-                            onValueChange = { input ->
-                                tableNumberText = input.filter { it.isDigit() }.take(3)
-                                validationError = null
-                            },
-                            singleLine = true,
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                            cursorBrush = SolidColor(KsGreenPrimary),
-                            textStyle = MaterialTheme.typography.bodyMedium.copy(
-                                color = KsTextPrimary,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 14.sp
-                            ),
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                    }
-
-                    Box(
-                        modifier = Modifier
-                            .size(32.dp)
-                            .clip(RoundedCornerShape(5.dp))
-                            .background(KsSurfaceElevated)
-                            .border(1.dp, KsBorderStrong, RoundedCornerShape(5.dp))
-                            .clickable {
-                                val next = ((parsedTable ?: 1) + 1).coerceIn(1, 999)
-                                tableNumberText = next.toString()
-                                validationError = null
-                            },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = "+",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = KsTextPrimary
-                        )
-                    }
-
-                    Box(
-                        modifier = Modifier
-                            .width(1.dp)
-                            .height(20.dp)
-                            .background(KsBorder)
-                    )
-
-                    Row(
-                        modifier = Modifier
-                            .weight(1f)
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(5.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        quickTables.forEach { num ->
-                            val isSelected = tableNumberText == num.toString()
-                            Box(
-                                modifier = Modifier
-                                    .height(32.dp)
-                                    .clip(RoundedCornerShape(5.dp))
-                                    .background(if (isSelected) KsGreenPrimary else KsSurfaceElevated)
-                                    .border(
-                                        1.dp,
-                                        if (isSelected) KsGreenPrimary else KsBorder,
-                                        RoundedCornerShape(5.dp)
-                                    )
-                                    .clickable {
-                                        tableNumberText = num.toString()
-                                        validationError = null
-                                    }
-                                    .padding(horizontal = 10.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    text = num.toString(),
-                                    style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = if (isSelected) Color.White else KsTextSecondary
-                                )
-                            }
-                        }
-                    }
+                val wide = maxWidth >= 840.dp
+                val tileColumns = when {
+                    maxWidth >= 1100.dp -> 4
+                    maxWidth >= 600.dp -> 3
+                    else -> 2
                 }
-            }
+                // On wide screens the ticket is always visible, so it is not a step.
+                val panes = if (wide) OrderPane.entries.filter { it != OrderPane.TICKET } else OrderPane.entries
+                val shownPane = if (wide && pane == OrderPane.TICKET) OrderPane.MENU else pane
 
-            Spacer(modifier = Modifier.height(10.dp))
-
-            // 2. Station Filter Tabs with Selected Count Badges
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                val filterOptions: List<Pair<String, StationType?>> = listOf(
-                    "All" to null,
-                    "Grill" to StationType.GRILL,
-                    "Fryer" to StationType.FRYER,
-                    "Pastry" to StationType.PASTRY
-                )
-                filterOptions.forEach { (label, st) ->
-                    val selected = stationFilter == st
-                    val stationCount = if (st == null) {
-                        totalSelectedItems
-                    } else {
-                        PresetMenu.byStation(st).sumOf { quantities[it.id] ?: 0 }
-                    }
+                Column(modifier = Modifier.fillMaxSize().imePadding()) {
+                    // Header
                     Row(
                         modifier = Modifier
-                            .weight(1f)
-                            .height(34.dp)
-                            .clip(RoundedCornerShape(5.dp))
-                            .background(if (selected) KsSurfaceElevated else KsSurfaceSubtle)
-                            .border(
-                                1.dp,
-                                if (selected) KsGreenPrimary else KsBorder,
-                                RoundedCornerShape(5.dp)
-                            )
-                            .clickable { stationFilter = st }
-                            .padding(horizontal = 6.dp),
-                        horizontalArrangement = Arrangement.Center,
+                            .fillMaxWidth()
+                            .background(KsSurfaceSubtle)
+                            .padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = label,
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                            color = if (selected) KsTextPrimary else KsTextSecondary,
-                            maxLines = 1
+                            text = "New Order",
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = KsTextPrimary,
+                            modifier = Modifier.weight(1f)
                         )
-                        if (stationCount > 0) {
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text(
-                                text = "$stationCount",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = KsGreenText
-                            )
-                        }
-                    }
-                }
-            }
-
-            Spacer(modifier = Modifier.height(10.dp))
-
-            // 3. Scrollable Menu List Grouped by Station
-            val displayedStations = if (stationFilter != null) {
-                listOf(stationFilter!!)
-            } else {
-                StationType.entries
-            }
-
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(max = 260.dp)
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                displayedStations.forEach { station ->
-                    val stationItems = PresetMenu.byStation(station)
-                    val stationSelectedQty = stationItems.sumOf { quantities[it.id] ?: 0 }
-                    Surface(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(6.dp),
-                        color = KsBackground,
-                        border = BorderStroke(1.dp, KsBorder)
-                    ) {
-                        Column(
+                        Box(
                             modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                                .size(40.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable(onClick = onDismiss),
+                            contentAlignment = Alignment.Center
                         ) {
+                            Text(text = "✕", style = MaterialTheme.typography.titleMedium, color = KsTextSecondary)
+                        }
+                    }
+
+                    // Step tabs
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 8.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(KsSurfaceSubtle)
+                            .padding(3.dp),
+                        horizontalArrangement = Arrangement.spacedBy(3.dp)
+                    ) {
+                        panes.forEach { step ->
+                            val selected = shownPane == step
+                            val label = when (step) {
+                                OrderPane.TABLE -> tableNumber?.let { "Table $it" } ?: "Table"
+                                else -> step.label
+                            }
+                            val count = when (step) {
+                                OrderPane.MENU, OrderPane.TICKET -> totalSelectedItems
+                                OrderPane.ALLERGIES -> allergyCount
+                                OrderPane.TABLE -> 0
+                            }
                             Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(38.dp)
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(if (selected) KsSurfaceElevated else Color.Transparent)
+                                    .clickable { pane = step },
+                                horizontalArrangement = Arrangement.Center,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(
-                                    text = station.displayName.uppercase(),
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.Bold,
-                                    color = KsTextSecondary
+                                    text = label,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                    color = if (selected) KsTextPrimary else KsTextSecondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
-                                Box(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(4.dp))
-                                        .background(if (stationSelectedQty > 0) KsGreenSurface else KsSurfaceElevated)
-                                        .border(
-                                            1.dp,
-                                            if (stationSelectedQty > 0) KsGreenPrimary else KsBorder,
-                                            RoundedCornerShape(4.dp)
-                                        )
-                                        .padding(horizontal = 6.dp, vertical = 2.dp),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Text(
-                                        text = "$stationSelectedQty",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.Bold,
-                                        color = if (stationSelectedQty > 0) KsGreenText else KsTextMuted
+                                if (count > 0) {
+                                    Spacer(modifier = Modifier.width(5.dp))
+                                    StatusCountPill(
+                                        count = count,
+                                        textColor = if (step == OrderPane.ALLERGIES) KsRedText else KsGreenText,
+                                        backgroundColor = if (step == OrderPane.ALLERGIES) KsRedSurface else KsGreenSurface
                                     )
-                                }
-                            }
-
-                            stationItems.forEach { menuItem ->
-                                val qty = quantities[menuItem.id] ?: 0
-                                Surface(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clickable {
-                                            quantities[menuItem.id] = (qty + 1).coerceAtMost(20)
-                                            validationError = null
-                                        },
-                                    shape = RoundedCornerShape(6.dp),
-                                    color = if (qty > 0) KsGreenSurface else KsSurfaceElevated,
-                                    border = BorderStroke(
-                                        1.dp,
-                                        if (qty > 0) KsGreenPrimary else KsBorder
-                                    )
-                                ) {
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(horizontal = 10.dp, vertical = 7.dp),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Text(
-                                            text = menuItem.label,
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            fontWeight = if (qty > 0) FontWeight.SemiBold else FontWeight.Medium,
-                                            color = KsTextPrimary,
-                                            modifier = Modifier.weight(1f)
-                                        )
-
-                                        Spacer(modifier = Modifier.width(8.dp))
-
-                                        if (qty == 0) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(28.dp)
-                                                    .clip(RoundedCornerShape(5.dp))
-                                                    .background(KsSurfaceSubtle)
-                                                    .border(1.dp, KsBorderStrong, RoundedCornerShape(5.dp))
-                                                    .clickable {
-                                                        quantities[menuItem.id] = 1
-                                                        validationError = null
-                                                    },
-                                                contentAlignment = Alignment.Center
-                                            ) {
-                                                Text(
-                                                    text = "+",
-                                                    style = MaterialTheme.typography.titleSmall,
-                                                    fontWeight = FontWeight.SemiBold,
-                                                    color = KsTextSecondary
-                                                )
-                                            }
-                                        } else {
-                                            Row(
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                            ) {
-                                                Box(
-                                                    modifier = Modifier
-                                                        .size(28.dp)
-                                                        .clip(RoundedCornerShape(5.dp))
-                                                        .background(KsSurfaceSubtle)
-                                                        .border(1.dp, KsBorderStrong, RoundedCornerShape(5.dp))
-                                                        .clickable {
-                                                            val next = (qty - 1).coerceAtLeast(0)
-                                                            if (next == 0) {
-                                                                quantities.remove(menuItem.id)
-                                                            } else {
-                                                                quantities[menuItem.id] = next
-                                                            }
-                                                        },
-                                                    contentAlignment = Alignment.Center
-                                                ) {
-                                                    Text(
-                                                        text = "−",
-                                                        style = MaterialTheme.typography.titleSmall,
-                                                        fontWeight = FontWeight.SemiBold,
-                                                        color = KsTextPrimary
-                                                    )
-                                                }
-                                                Text(
-                                                    text = "${qty}×",
-                                                    style = MaterialTheme.typography.labelLarge,
-                                                    fontWeight = FontWeight.Bold,
-                                                    color = KsGreenText
-                                                )
-                                                Box(
-                                                    modifier = Modifier
-                                                        .size(28.dp)
-                                                        .clip(RoundedCornerShape(5.dp))
-                                                        .background(KsSurfaceSubtle)
-                                                        .border(1.dp, KsBorderStrong, RoundedCornerShape(5.dp))
-                                                        .clickable {
-                                                            quantities[menuItem.id] = (qty + 1).coerceAtMost(20)
-                                                            validationError = null
-                                                        },
-                                                    contentAlignment = Alignment.Center
-                                                ) {
-                                                    Text(
-                                                        text = "+",
-                                                        style = MaterialTheme.typography.titleSmall,
-                                                        fontWeight = FontWeight.SemiBold,
-                                                        color = KsTextPrimary
-                                                    )
-                                                }
-                                            }
-                                        }
-                                    }
                                 }
                             }
                         }
                     }
-                }
-            }
 
-            Spacer(modifier = Modifier.height(10.dp))
-
-            // 4. Live Order Summary Strip
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(6.dp),
-                color = KsBackground,
-                border = BorderStroke(1.dp, KsBorder)
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 10.dp, vertical = 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                            .padding(horizontal = 12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
+                            when (shownPane) {
+                                OrderPane.TABLE -> OrderTablePane(
+                                    selected = tableNumber,
+                                    customText = customTableText,
+                                    columns = if (wide) 8 else 5,
+                                    onCustomTextChange = { input ->
+                                        customTableText = input.filter { it.isDigit() }.take(3)
+                                        customTableText.toIntOrNull()?.takeIf { it in 1..999 }?.let { tableNumber = it }
+                                        validationError = null
+                                    },
+                                    onSelect = { num ->
+                                        tableNumber = num
+                                        customTableText = ""
+                                        validationError = null
+                                        pane = OrderPane.MENU
+                                    }
+                                )
+                                OrderPane.MENU -> OrderMenuPane(
+                                    menu = menu,
+                                    activeStation = activeStation,
+                                    quantities = quantities,
+                                    columns = if (wide) (tileColumns - 1).coerceAtLeast(2) else tileColumns,
+                                    onStationChange = { activeStation = it },
+                                    onAdd = { addOne(it) },
+                                    onRemove = { removeOne(it) }
+                                )
+                                OrderPane.ALLERGIES -> OrderAllergiesPane(
+                                    selectedAllergens = selectedAllergens,
+                                    notes = allergyNotes,
+                                    onNotesChange = { allergyNotes = it.take(300) }
+                                )
+                                OrderPane.TICKET -> OrderTicketPane(
+                                    tableNumber = tableNumber,
+                                    entries = selectedMenuEntries,
+                                    quantities = quantities,
+                                    onAdd = { addOne(it) },
+                                    onRemove = { removeOne(it) },
+                                    onClear = { clearTicket() }
+                                )
+                            }
+                        }
+                        if (wide) {
+                            Box(modifier = Modifier.width(340.dp).fillMaxHeight()) {
+                                OrderTicketPane(
+                                    tableNumber = tableNumber,
+                                    entries = selectedMenuEntries,
+                                    quantities = quantities,
+                                    onAdd = { addOne(it) },
+                                    onRemove = { removeOne(it) },
+                                    onClear = { clearTicket() }
+                                )
+                            }
+                        }
+                    }
+
+                    // Error, Total band and actions (always visible)
+                    validationError?.let { error ->
+                        Text(
+                            text = error,
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = KsRedText,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
+                        )
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(KsGreenSurface)
+                            .padding(horizontal = 16.dp, vertical = 10.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Text(
-                                text = "ORDER SUMMARY",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = KsTextSecondary
-                            )
-                            if (totalSelectedItems > 0) {
-                                Text(
-                                    text = "· $totalSelectedItems ${if (totalSelectedItems == 1) "item" else "items"} ($activeStationCount ${if (activeStationCount == 1) "station" else "stations"})",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = KsGreenText
-                                )
-                            }
-                        }
-                        if (totalSelectedItems > 0) {
-                            Text(
-                                text = "Clear all",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                color = KsTextSecondary,
-                                modifier = Modifier.clickable {
-                                    quantities.clear()
-                                    validationError = null
-                                }
-                            )
-                        }
-                    }
-
-                    if (selectedMenuEntries.isEmpty()) {
                         Text(
-                            text = "No items selected yet — tap any dish above to add it.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = KsTextMuted
+                            text = "Total",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = KsTextSecondary
                         )
-                    } else {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            selectedMenuEntries.forEach { item ->
-                                val qty = quantities[item.id] ?: 0
-                                Row(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(5.dp))
-                                        .background(KsSurfaceElevated)
-                                        .border(1.dp, KsGreenPrimary.copy(alpha = 0.65f), RoundedCornerShape(5.dp))
-                                        .clickable {
-                                            quantities.remove(item.id)
-                                        }
-                                        .padding(horizontal = 8.dp, vertical = 4.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                ) {
-                                    Text(
-                                        text = "${qty}×",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        fontWeight = FontWeight.Bold,
-                                        color = KsGreenText
-                                    )
-                                    Text(
-                                        text = item.label,
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = KsTextPrimary
-                                    )
-                                    Text(
-                                        text = "✕",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = KsTextMuted
-                                    )
-                                }
-                            }
-                        }
+                        Text(
+                            text = formatPeso(orderTotal),
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = KsTextPrimary
+                        )
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(KsSurfaceSubtle)
+                            .padding(bottom = navBarBottom)
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        PlainOutlineButton(
+                            text = "Cancel",
+                            onClick = onDismiss,
+                            minHeight = 46.dp,
+                            modifier = Modifier.weight(0.4f)
+                        )
+                        PlainPrimaryButton(
+                            text = if (totalSelectedItems > 0) "Send to Kitchen ($totalSelectedItems)" else "Send to Kitchen",
+                            enabled = totalSelectedItems > 0 && tableNumber != null,
+                            onClick = { submit() },
+                            minHeight = 46.dp,
+                            modifier = Modifier.weight(0.6f)
+                        )
                     }
                 }
             }
+        }
+    }
+}
 
-            if (validationError != null) {
-                Spacer(modifier = Modifier.height(8.dp))
-                Text(
-                    text = validationError!!,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = KsRedText
+@Composable
+private fun OrderTablePane(
+    selected: Int?,
+    customText: String,
+    columns: Int,
+    onCustomTextChange: (String) -> Unit,
+    onSelect: (Int) -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(vertical = 4.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        (1..20).chunked(columns).forEach { rowTables ->
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                rowTables.forEach { num ->
+                    val isSelected = selected == num
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(56.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(if (isSelected) KsGreenPrimary else KsSurfaceElevated)
+                            .border(1.dp, if (isSelected) KsGreenPrimary else KsBorder, RoundedCornerShape(8.dp))
+                            .clickable { onSelect(num) },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = num.toString(),
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = if (isSelected) Color.White else KsTextPrimary
+                        )
+                    }
+                }
+                repeat(columns - rowTables.size) { Spacer(modifier = Modifier.weight(1f)) }
+            }
+        }
+        Spacer(modifier = Modifier.height(4.dp))
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(8.dp))
+                .background(KsSurfaceSubtle)
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Text(
+                text = "Other Table",
+                style = MaterialTheme.typography.labelLarge,
+                color = KsTextSecondary,
+                modifier = Modifier.weight(1f)
+            )
+            Box(
+                modifier = Modifier
+                    .width(96.dp)
+                    .height(40.dp)
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(KsSurfaceElevated)
+                    .border(1.dp, KsBorderStrong, RoundedCornerShape(6.dp))
+                    .padding(horizontal = 10.dp),
+                contentAlignment = Alignment.CenterStart
+            ) {
+                if (customText.isEmpty()) {
+                    Text(text = "No.", style = MaterialTheme.typography.bodyLarge, color = KsTextMuted)
+                }
+                BasicTextField(
+                    value = customText,
+                    onValueChange = onCustomTextChange,
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    cursorBrush = SolidColor(KsGreenPrimary),
+                    textStyle = MaterialTheme.typography.bodyLarge.copy(
+                        color = KsTextPrimary,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 16.sp
+                    ),
+                    modifier = Modifier.fillMaxWidth()
                 )
             }
+        }
+    }
+}
 
-            Spacer(modifier = Modifier.height(12.dp))
+@Composable
+private fun OrderMenuPane(
+    menu: List<MenuItem>,
+    activeStation: StationType,
+    quantities: Map<String, Int>,
+    columns: Int,
+    onStationChange: (StationType) -> Unit,
+    onAdd: (MenuItem) -> Unit,
+    onRemove: (MenuItem) -> Unit
+) {
+    Column(modifier = Modifier.fillMaxSize()) {
+        // Station tabs
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(8.dp))
+                .background(KsSurfaceSubtle)
+                .padding(3.dp),
+            horizontalArrangement = Arrangement.spacedBy(3.dp)
+        ) {
+            StationType.entries.forEach { station ->
+                val selected = station == activeStation
+                val stationQty = menu.filter { it.station == station }.sumOf { quantities[it.id] ?: 0 }
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(36.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(if (selected) KsSurfaceElevated else Color.Transparent)
+                        .clickable { onStationChange(station) },
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = station.displayName,
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                        color = if (selected) KsTextPrimary else KsTextSecondary,
+                        maxLines = 1
+                    )
+                    if (stationQty > 0) {
+                        Spacer(modifier = Modifier.width(4.dp))
+                        StatusCountPill(count = stationQty, textColor = KsGreenText, backgroundColor = KsGreenSurface)
+                    }
+                }
+            }
+        }
+        Spacer(modifier = Modifier.height(10.dp))
 
-            // 5. Footer Buttons (equal height, clean spacing)
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalAlignment = Alignment.CenterVertically
+        val stationItems = menu.filter { it.station == activeStation }
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(bottom = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            stationItems.chunked(columns).forEach { rowItems ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(IntrinsicSize.Min),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    rowItems.forEach { item ->
+                        DishTile(
+                            item = item,
+                            qty = quantities[item.id] ?: 0,
+                            onAdd = { onAdd(item) },
+                            onRemove = { onRemove(item) },
+                            modifier = Modifier.weight(1f).fillMaxHeight()
+                        )
+                    }
+                    repeat(columns - rowItems.size) { Spacer(modifier = Modifier.weight(1f)) }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DishTile(
+    item: MenuItem,
+    qty: Int,
+    onAdd: () -> Unit,
+    onRemove: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val orderable = item.maxOrderQuantity > 0
+    val stockHint = when {
+        !item.isAvailable -> "Unavailable"
+        item.portionsLeft == 0 -> "Out of Stock"
+        item.portionsLeft != null && item.portionsLeft <= 5 -> "${item.portionsLeft} Left"
+        else -> null
+    }
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(8.dp))
+            .background(if (qty > 0) KsGreenSurface else KsSurfaceElevated)
+            .border(1.dp, if (qty > 0) KsGreenPrimary else KsBorder, RoundedCornerShape(8.dp))
+            .clickable(enabled = orderable && qty == 0, onClick = onAdd)
+            .padding(10.dp)
+    ) {
+        Text(
+            text = item.label,
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.SemiBold,
+            color = if (orderable || qty > 0) KsTextPrimary else KsTextMuted,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis
+        )
+        if (stockHint != null) {
+            Spacer(modifier = Modifier.height(4.dp))
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(4.dp))
+                    .background(if (orderable) KsAmberSurface else KsRedSurface)
+                    .padding(horizontal = 6.dp, vertical = 2.dp)
             ) {
-                PlainOutlineButton(
-                    text = "Cancel",
-                    onClick = onDismiss,
-                    minHeight = 42.dp,
-                    modifier = Modifier.weight(0.4f)
+                Text(
+                    text = stockHint,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (orderable) KsAmberText else KsRedText
                 )
-                PlainPrimaryButton(
-                    text = if (totalSelectedItems > 0) {
-                        "Send Order ($totalSelectedItems)"
-                    } else {
-                        "Send Order"
-                    },
-                    enabled = totalSelectedItems > 0 && hasValidTable,
-                    onClick = {
-                        val tableNum = tableNumberText.toIntOrNull() ?: 0
-                        val selectedPayloads = selectedMenuEntries.map { item ->
-                            CreateOrderItemPayload(
-                                menuItemId = item.id,
-                                menuLabel = item.label,
-                                quantity = quantities[item.id] ?: 1,
-                                station = item.station.id
+            }
+        }
+        Spacer(modifier = Modifier.weight(1f, fill = true))
+        Spacer(modifier = Modifier.height(10.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = formatPeso(item.price),
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold,
+                color = KsTextSecondary
+            )
+            if (qty > 0) {
+                SegmentedStepper(qty = qty, canAdd = qty < item.maxOrderQuantity, onMinus = onRemove, onPlus = onAdd)
+            } else if (orderable) {
+                Text(
+                    text = "+ Add",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = KsGreenText
+                )
+            }
+        }
+    }
+}
+
+/** [− | n | +] stepper used on dish tiles and ticket rows. */
+@Composable
+private fun SegmentedStepper(qty: Int, canAdd: Boolean, onMinus: () -> Unit, onPlus: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .height(32.dp)
+            .clip(RoundedCornerShape(6.dp))
+            .background(KsSurfaceSubtle)
+            .border(1.dp, KsBorderStrong, RoundedCornerShape(6.dp)),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            modifier = Modifier.width(32.dp).fillMaxHeight().clickable(onClick = onMinus),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(text = "−", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = KsTextPrimary)
+        }
+        Box(
+            modifier = Modifier.width(30.dp).fillMaxHeight().background(KsSurfaceElevated),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(text = "$qty", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, color = KsTextPrimary)
+        }
+        Box(
+            modifier = Modifier.width(32.dp).fillMaxHeight().clickable(enabled = canAdd, onClick = onPlus),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = "+",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                color = if (canAdd) KsTextPrimary else KsTextMuted
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun OrderAllergiesPane(
+    selectedAllergens: MutableList<String>,
+    notes: String,
+    onNotesChange: (String) -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(vertical = 4.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Allergen.entries.forEach { allergen ->
+                val on = allergen.id in selectedAllergens
+                Box(
+                    modifier = Modifier
+                        .height(40.dp)
+                        .clip(RoundedCornerShape(20.dp))
+                        .background(if (on) KsRedDanger else KsSurfaceElevated)
+                        .border(1.dp, if (on) KsRedDanger else KsBorderStrong, RoundedCornerShape(20.dp))
+                        .clickable {
+                            if (on) selectedAllergens.remove(allergen.id) else selectedAllergens.add(allergen.id)
+                        }
+                        .padding(horizontal = 16.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = allergen.label,
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = if (on) FontWeight.SemiBold else FontWeight.Medium,
+                        color = if (on) Color.White else KsTextSecondary
+                    )
+                }
+            }
+        }
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(46.dp)
+                .clip(RoundedCornerShape(6.dp))
+                .background(KsSurfaceElevated)
+                .border(1.dp, KsBorderStrong, RoundedCornerShape(6.dp))
+                .padding(horizontal = 12.dp),
+            contentAlignment = Alignment.CenterStart
+        ) {
+            if (notes.isEmpty()) {
+                Text(
+                    text = "Other Allergies or Dietary Notes",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = KsTextMuted
+                )
+            }
+            BasicTextField(
+                value = notes,
+                onValueChange = onNotesChange,
+                singleLine = true,
+                cursorBrush = SolidColor(KsGreenPrimary),
+                textStyle = MaterialTheme.typography.bodyMedium.copy(color = KsTextPrimary),
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
+    }
+}
+
+@Composable
+private fun OrderTicketPane(
+    tableNumber: Int?,
+    entries: List<MenuItem>,
+    quantities: Map<String, Int>,
+    onAdd: (MenuItem) -> Unit,
+    onRemove: (MenuItem) -> Unit,
+    onClear: () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(bottom = 10.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .background(KsSurface)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(KsSurfaceElevated)
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = tableNumber?.let { "Table $it" } ?: "Select Table",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                color = if (tableNumber != null) KsTextPrimary else KsTextMuted
+            )
+            if (entries.isNotEmpty()) {
+                Text(
+                    text = "Clear",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    color = KsTextSecondary,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(5.dp))
+                        .clickable(onClick = onClear)
+                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                )
+            }
+        }
+        if (entries.isEmpty()) {
+            Box(modifier = Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
+                Text(
+                    text = "No Items Yet. Tap a Dish to Add It.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = KsTextMuted
+                )
+            }
+        } else {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                entries.forEach { item ->
+                    val qty = quantities[item.id] ?: 0
+                    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = item.label,
+                                style = MaterialTheme.typography.bodyLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                color = KsTextPrimary
+                            )
+                            Text(
+                                text = formatPeso(item.price * qty),
+                                style = MaterialTheme.typography.labelLarge,
+                                color = KsTextSecondary
                             )
                         }
-                        if (tableNum !in 1..999) {
-                            validationError = "Enter a table number between 1 and 999."
-                        } else if (selectedPayloads.isEmpty()) {
-                            validationError = "Tap at least one menu item to add it to the order."
-                        } else {
-                            onSubmit(tableNum, selectedPayloads)
-                        }
-                    },
-                    minHeight = 42.dp,
-                    modifier = Modifier.weight(0.6f)
-                )
+                        Spacer(modifier = Modifier.width(10.dp))
+                        SegmentedStepper(
+                            qty = qty,
+                            canAdd = qty < item.maxOrderQuantity,
+                            onMinus = { onRemove(item) },
+                            onPlus = { onAdd(item) }
+                        )
+                    }
+                }
             }
         }
     }

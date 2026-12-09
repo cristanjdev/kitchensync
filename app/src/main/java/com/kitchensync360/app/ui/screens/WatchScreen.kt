@@ -461,7 +461,7 @@ private fun OrderPage(
     val (topLabel, topColor) = when {
         !failure.isNullOrBlank() -> "Not Saved · Try Again" to KsRedText
         connection != null -> connection
-        else -> "$position · ${order.displayOrderNumber}" to KsTextMuted
+        else -> position to KsTextMuted
     }
 
     WatchPage(scale = scale, accent = accent, topLabel = topLabel, topLabelColor = topColor, pulse = overdue) {

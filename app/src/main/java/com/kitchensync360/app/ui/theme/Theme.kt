@@ -42,6 +42,7 @@ val KsTextMuted = Color(0xFF63736D)
 val StationGrillAccent = Color(0xFFE05246)
 val StationFryerAccent = Color(0xFFE09F24)
 val StationPastryAccent = Color(0xFF9B6B9E)
+val StationBarAccent = Color(0xFF38BDF8)
 
 private val KitchenSyncColorScheme = darkColorScheme(
     primary = KsGreenPrimary,
