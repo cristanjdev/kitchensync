@@ -3,6 +3,7 @@ import { errorMessage, supabase } from '../supabase';
 import { ALLERGENS, ALLERGEN_LABEL, LOW_PORTIONS, STATIONS, formatPeso } from '../menu';
 import type { Allergen, CreateOrderItem, MenuItem, Station } from '../types';
 import { useMenuCatalog } from '../useCatalog';
+import { useWaiters } from '../useWaiters';
 
 const TOUCH_TABLES = Array.from({ length: 20 }, (_, i) => i + 1);
 const MAX_QTY = 20;
@@ -42,6 +43,15 @@ export function NewOrderModal({ onClose, onCreated }: Props) {
   const [error, setError] = useState<string | null>(null);
   const [activeStation, setActiveStation] = useState<Station>('grill');
   const [pane, setPane] = useState<Pane>('table');
+  // '' = Any Waiter: every waiter's watch alerts, and the first to accept takes the order.
+  const [waiterId, setWaiterId] = useState('');
+  const { active: waiters, loaded: waitersLoaded, error: waitersError } = useWaiters();
+  const chooseWaiter = waiters.length > 1;
+
+  // A waiter removed while this was open can't be picked any more.
+  useEffect(() => {
+    if (waiterId && waitersLoaded && !waiters.some((w) => w.id === waiterId)) setWaiterId('');
+  }, [waiterId, waiters, waitersLoaded]);
 
   const requestRef = useRef<{ fingerprint: string; id: string } | null>(null);
   const inFlight = useRef(false);
@@ -111,7 +121,7 @@ export function NewOrderModal({ onClose, onCreated }: Props) {
       return;
     }
 
-    const fingerprint = JSON.stringify([tableNumber, items, orderedAllergens, trimmedNotes]);
+    const fingerprint = JSON.stringify([tableNumber, items, orderedAllergens, trimmedNotes, waiterId]);
     if (!requestRef.current || requestRef.current.fingerprint !== fingerprint) {
       requestRef.current = { fingerprint, id: crypto.randomUUID() };
     }
@@ -125,6 +135,8 @@ export function NewOrderModal({ onClose, onCreated }: Props) {
       p_request_id: requestRef.current.id,
       p_allergens: orderedAllergens,
       p_allergy_notes: trimmedNotes || null,
+      // Only sent when a waiter is picked. Otherwise the server uses the only waiter, or Any Waiter.
+      ...(waiterId ? { p_waiter_id: waiterId } : {}),
     });
     inFlight.current = false;
     setSubmitting(false);
@@ -409,6 +421,35 @@ export function NewOrderModal({ onClose, onCreated }: Props) {
                 </button>
               )}
             </div>
+
+            {chooseWaiter && (
+              <div className="order-waiter-field">
+                <label htmlFor="order-waiter-select">Waiter</label>
+                <select
+                  id="order-waiter-select"
+                  className="mgmt-input"
+                  value={waiterId}
+                  disabled={submitting}
+                  onChange={(e) => {
+                    setWaiterId(e.target.value);
+                    setError(null);
+                  }}
+                >
+                  <option value="">Any Waiter</option>
+                  {waiters.map((w) => (
+                    <option key={w.id} value={w.id}>
+                      {w.display_name}
+                    </option>
+                  ))}
+                </select>
+                {!waiterId && (
+                  <p className="muted small order-waiter-hint">Every waiter&apos;s watch buzzes. The first to accept takes it.</p>
+                )}
+              </div>
+            )}
+            {waitersLoaded && !waitersError && waiters.length === 0 && (
+              <p className="error-text small order-waiter-hint">Add a waiter on the Watch Codes page before sending orders.</p>
+            )}
 
             {hasAllergyAlert && (
               <div className="allergy-alert compact" role="note">

@@ -43,9 +43,11 @@ interface Props {
   onCancel: () => void;
   /** Waiter accounts: the next step for this order (Acknowledge / Mark Picked Up). */
   waiterAction?: { label: string; busyLabel: string; tone: 'primary' | 'blue'; onClick: () => void };
+  /** Controller: whose order this is, or Any Waiter. */
+  waiter?: { name: string; any: boolean };
 }
 
-export function OrderCard({ order, now, canControl, pending, error, onCancel, waiterAction }: Props) {
+export function OrderCard({ order, now, canControl, pending, error, onCancel, waiterAction, waiter }: Props) {
   const readyFor = elapsedSeconds(order.ready_at, now);
   const overdue = order.status === 'ready' && readyFor >= UNACKNOWLEDGED_TIMEOUT_SECONDS;
   const cancellable =
@@ -86,6 +88,11 @@ export function OrderCard({ order, now, canControl, pending, error, onCancel, wa
         <div className="card-head-left">
           <span className="table-no">Table {order.table_number}</span>
           <span className="order-no">{orderLabel(order.order_number)}</span>
+          {waiter && (
+            <span className={`order-waiter${waiter.any ? ' any' : ''}`} title={waiter.any ? 'Any waiter can take this order' : `Waiter: ${waiter.name}`}>
+              {waiter.name}
+            </span>
+          )}
         </div>
         {timingBadgeText && <span className="timing-badge">{timingBadgeText}</span>}
       </div>

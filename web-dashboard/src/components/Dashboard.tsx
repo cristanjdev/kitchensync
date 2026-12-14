@@ -1,9 +1,10 @@
-import { useEffect, useMemo, useState, type CSSProperties } from 'react';
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { errorMessage, supabase } from '../supabase';
 import type { Order, OrderStatus, Profile } from '../types';
 import { useLiveOrders, type LiveStatus } from '../useLiveOrders';
 import { STATION_LABEL, UNACKNOWLEDGED_TIMEOUT_SECONDS, formatPeso, isLowStock } from '../menu';
 import { useIngredients } from '../useCatalog';
+import { useWaiters } from '../useWaiters';
 import { elapsedSeconds, formatClock, formatDuration, orderLabel, toMillis } from '../time';
 import { OrderCard } from './OrderCard';
 import { NewOrderModal } from './NewOrderModal';
@@ -16,9 +17,10 @@ import { SalesView } from './SalesView';
 import { InventoryView } from './InventoryView';
 import { MenuView } from './MenuView';
 import { StationView } from './StationView';
+import { WatchCodesView } from './WatchCodesView';
 
 type ViewFilter = 'all' | 'active' | OrderStatus;
-type Section = 'orders' | 'reservations' | 'sales' | 'inventory' | 'menu';
+type Section = 'orders' | 'reservations' | 'sales' | 'inventory' | 'menu' | 'watch';
 
 const SECTIONS: { id: Section; label: string }[] = [
   { id: 'orders', label: 'Orders' },
@@ -26,6 +28,7 @@ const SECTIONS: { id: Section; label: string }[] = [
   { id: 'sales', label: 'Sales' },
   { id: 'inventory', label: 'Inventory' },
   { id: 'menu', label: 'Menu & Prices' },
+  { id: 'watch', label: 'Watch Codes' },
 ];
 
 const COLUMNS: { status: OrderStatus; title: string; empty: string }[] = [
@@ -60,6 +63,38 @@ export function Dashboard({ profile }: { profile: Profile }) {
   const [section, setSection] = useState<Section>('orders');
   const { ingredients } = useIngredients();
   const lowStock = useMemo(() => ingredients.filter(isLowStock), [ingredients]);
+  const waiters = useWaiters(canControl);
+  const reloadWaiters = waiters.reload;
+  const lastWaiterReload = useRef(0);
+
+  // Waiters may have been added, renamed or removed on the Watch Codes page.
+  useEffect(() => {
+    if (section === 'orders') void reloadWaiters();
+  }, [section, reloadWaiters]);
+
+  // An order for a waiter added on another screen: fetch the names again (at most once a minute).
+  useEffect(() => {
+    if (!canControl || !waiters.loaded) return;
+    const unknown = orders.some((o) => o.assigned_waiter_id && !waiters.nameById.has(o.assigned_waiter_id));
+    if (unknown && Date.now() - lastWaiterReload.current > 60_000) {
+      lastWaiterReload.current = Date.now();
+      void reloadWaiters();
+    }
+  }, [orders, canControl, waiters.loaded, waiters.nameById, reloadWaiters]);
+
+  /**
+   * The waiter shown on an order card (Controller only). With one waiter every order is theirs, so
+   * names appear once there are several, plus Any Waiter and removed waiters' orders.
+   */
+  const waiterTagFor = (order: Order): { name: string; any: boolean } | undefined => {
+    if (!canControl || !waiters.loaded) return undefined;
+    if (!order.assigned_waiter_id) return { name: 'Any Waiter', any: true };
+    const name = waiters.nameById.get(order.assigned_waiter_id);
+    if (!name) return undefined;
+    const isActive = waiters.active.some((w) => w.id === order.assigned_waiter_id);
+    if (waiters.active.length > 1 || !isActive) return { name, any: false };
+    return undefined;
+  };
 
   useEffect(() => {
     const timer = window.setInterval(() => setNow(Date.now()), 1000);
@@ -349,6 +384,7 @@ export function Dashboard({ profile }: { profile: Profile }) {
       {section === 'sales' && <SalesView />}
       {section === 'inventory' && <InventoryView />}
       {section === 'menu' && <MenuView />}
+      {section === 'watch' && <WatchCodesView />}
 
       {isKitchen && <StationView orders={orders} now={now} onChanged={() => refresh(0)} />}
 
@@ -384,6 +420,7 @@ export function Dashboard({ profile }: { profile: Profile }) {
                       canControl={canControl}
                       pending={!!pending[order.id]}
                       error={cardErrors[order.id]}
+                      waiter={waiterTagFor(order)}
                       onCancel={() => {
                         setCancelModalError(null);
                         setCancelTarget(order);
