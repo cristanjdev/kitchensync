@@ -37,8 +37,9 @@ import java.io.PrintWriter
  * is off, so ready-order alerts still arrive. Android only keeps network access and timers going
  * for a background app that runs a foreground service, which must show an ongoing notification.
  *
- * Started from the phone UI while a waiter is signed in (never on a watch), and stops itself when
- * [shouldRun] turns false, for example on sign-out.
+ * Started from the app's screen on a phone or a watch while a waiter is signed in, and stops
+ * itself when [shouldRun] turns false, for example on sign-out. On a watch this is what keeps
+ * alerts coming once the screen goes off; the repository then polls less often to save battery.
  */
 class LiveAlertService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -141,7 +142,7 @@ class LiveAlertService : Service() {
             .setOngoing(true)
             .setSilent(true)
             .setShowWhen(false)
-            // Order alerts reach a paired watch on their own; this status notification should not.
+            // Stays on this device: a phone's order alerts reach a paired watch, this status should not.
             .setLocalOnly(true)
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
             .setPriority(NotificationCompat.PRIORITY_LOW)

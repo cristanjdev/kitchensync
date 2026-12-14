@@ -1,6 +1,8 @@
 package com.kitchensync360.app.data
 
 import android.content.Context
+import android.content.pm.PackageManager
+import android.os.Build
 import com.kitchensync360.app.BuildConfig
 import com.kitchensync360.app.model.AppRole
 import com.kitchensync360.app.model.ConnectionMode
@@ -25,6 +27,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -34,10 +37,15 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import java.io.File
+import java.net.ConnectException
+import java.net.NoRouteToHostException
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
 import java.time.Instant
 import java.util.UUID
 
@@ -47,6 +55,17 @@ private data class PersistedLocalStore(
     val orders: List<OrderDto> = emptyList(),
     val items: List<OrderItemDto> = emptyList()
 )
+
+/** Progress of a watch sign-in with a waiter's 6-digit code. */
+sealed interface WatchCodeState {
+    data object Idle : WatchCodeState
+    data object Checking : WatchCodeState
+    data object Wrong : WatchCodeState
+    /** Too many wrong codes recently; the server accepts codes again at [untilEpochMillis]. */
+    data class TooManyTries(val untilEpochMillis: Long) : WatchCodeState
+    /** The code could not be checked, e.g. no connection. [label] is a short Title Case message. */
+    data class Failed(val label: String) : WatchCodeState
+}
 
 data class RepositorySnapshot(
     val currentUser: UserProfileDto? = null,
@@ -75,7 +94,8 @@ data class RepositorySnapshot(
     /** Menu with prices and stock-based availability (cloud), or the built-in menu offline. */
     val menu: List<MenuItem> = PresetMenu.items,
     /** Ingredients at or below their low-stock level; loaded for the Controller only. */
-    val lowStockIngredients: List<IngredientDto> = emptyList()
+    val lowStockIngredients: List<IngredientDto> = emptyList(),
+    val watchCode: WatchCodeState = WatchCodeState.Idle
 )
 
 class KitchenSyncRepository private constructor(
@@ -103,6 +123,15 @@ class KitchenSyncRepository private constructor(
     private var lastAppliedSnapshotSeq = 0L
     @Volatile
     private var lastCatalogFetchAt = 0L
+
+    private val isWatchDevice = appContext.packageManager.hasSystemFeature(PackageManager.FEATURE_WATCH)
+
+    /** Set by the activity. False until its screen is shown, e.g. when only the alert service runs. */
+    @Volatile
+    private var appInForeground = false
+
+    /** Wakes the safety-net poll early, e.g. when the app comes back on screen. */
+    private val pollNudges = Channel<Unit>(Channel.CONFLATED)
 
     private val _state = MutableStateFlow(RepositorySnapshot())
     val state: StateFlow<RepositorySnapshot> = _state.asStateFlow()
@@ -376,9 +405,100 @@ class KitchenSyncRepository private constructor(
                 currentUser = null,
                 bannerMessage = null,
                 bannerIsError = false,
+                sessionExpired = false,
+                watchCode = WatchCodeState.Idle
+            )
+        }
+    }
+
+    /** Called by the activity as its screen is shown and hidden. */
+    fun setAppInForeground(visible: Boolean) {
+        val wasVisible = appInForeground
+        appInForeground = visible
+        // Back on screen after a slower background poll: catch up at once.
+        if (visible && !wasVisible) pollNudges.trySend(Unit)
+    }
+
+    /**
+     * Watch sign-in with a waiter's 6-digit code. The database checks the code and its wrong-code
+     * limits, then returns the waiter's email and a one-time password, which are traded for a
+     * normal session here and dropped. After that the watch works exactly like an email sign-in.
+     */
+    fun signInWithWatchCode(code: String) {
+        val digits = code.filter(Char::isDigit)
+        if (digits.length != WATCH_CODE_LENGTH) return
+        if (_state.value.watchCode == WatchCodeState.Checking) return
+        _state.update { it.copy(watchCode = WatchCodeState.Checking, bannerMessage = null, bannerIsError = false) }
+        scope.launch {
+            val outcome = if (_state.value.connectionMode == ConnectionMode.SUPABASE_CLOUD && supabaseClient.isConfigured()) {
+                exchangeCodeForSession(digits, firstTry = true)
+            } else {
+                WatchCodeState.Failed("No Server")
+            }
+            _state.update { it.copy(watchCode = outcome) }
+        }
+    }
+
+    /** Clears "Wrong Code" and similar messages once the waiter starts typing again. */
+    fun clearWatchCodeError() {
+        _state.update { if (it.watchCode is WatchCodeState.Checking) it else it.copy(watchCode = WatchCodeState.Idle) }
+    }
+
+    private suspend fun exchangeCodeForSession(code: String, firstTry: Boolean): WatchCodeState {
+        val exchange = supabaseClient.exchangeWatchCode(code, watchDeviceLabel()).getOrElse { error ->
+            android.util.Log.w("KitchenSync360", "Watch code check failed: ${error.javaClass.simpleName}")
+            return WatchCodeState.Failed(if (isNetworkError(error)) "No Connection" else "Try Again")
+        }
+        if (!exchange.ok) {
+            return when (exchange.error) {
+                "too_many_tries" -> WatchCodeState.TooManyTries(
+                    System.currentTimeMillis() + (exchange.retryAfterSeconds ?: 900L).coerceAtLeast(1L) * 1000L
+                )
+                else -> WatchCodeState.Wrong
+            }
+        }
+        val email = exchange.email
+        val password = exchange.password
+        if (email.isNullOrBlank() || password.isNullOrBlank()) return WatchCodeState.Failed("Try Again")
+
+        val signIn = supabaseClient.signInWithPassword(email, password)
+        val (session, profile) = signIn.getOrElse { error ->
+            // Rare: the same code was used on another watch at the same moment, which replaced the
+            // one-time password. Checking the code once more gets a fresh one.
+            if (firstTry && error.message.orEmpty().contains("invalid", ignoreCase = true)) {
+                return exchangeCodeForSession(code, firstTry = false)
+            }
+            android.util.Log.w("KitchenSync360", "Watch code sign-in failed: ${error.javaClass.simpleName}")
+            return WatchCodeState.Failed(if (isNetworkError(error)) "No Connection" else "Try Again")
+        }
+        if (profile.appRole != AppRole.WAITER) {
+            supabaseClient.restoreSession(null, null, 0)
+            return WatchCodeState.Failed("Waiters Only")
+        }
+        persistUserSession(profile, session.accessToken)
+        _state.update {
+            it.copy(
+                currentUser = profile,
+                syncStatus = SyncStatus.CONNECTED,
+                bannerMessage = null,
+                bannerIsError = false,
                 sessionExpired = false
             )
         }
+        startCloudSync()
+        return WatchCodeState.Idle
+    }
+
+    private fun isNetworkError(error: Throwable): Boolean =
+        error is UnknownHostException || error is ConnectException ||
+            error is SocketTimeoutException || error is NoRouteToHostException
+
+    /** Shown in the sign-in attempt log, e.g. "SM-R870 3f2a9c1d". Random part kept per install. */
+    private fun watchDeviceLabel(): String {
+        val id = prefs.getString(KEY_DEVICE_ID, null) ?: UUID.randomUUID().toString().also {
+            prefs.edit().putString(KEY_DEVICE_ID, it).apply()
+        }
+        return "${Build.MODEL.take(40)} ${id.take(8)}"
     }
 
     private fun startCloudSync() {
@@ -407,10 +527,12 @@ class KitchenSyncRepository private constructor(
             }
         )
 
-        // 3. Lightweight fallback sync loop to guarantee <5s updates and recovery
+        // 3. Safety-net poll: realtime pushes changes as they happen, this catches anything it
+        // missed. A watch with the app off screen polls less often to save its battery.
         cloudPollJob = scope.launch {
             while (isActive && _state.value.connectionMode == ConnectionMode.SUPABASE_CLOUD) {
-                delay(3_000L)
+                val interval = if (isWatchDevice && !appInForeground) WATCH_BACKGROUND_POLL_MS else FOREGROUND_POLL_MS
+                withTimeoutOrNull(interval) { pollNudges.receive() }
                 fetchCloudSnapshotInternal()
                 if (System.currentTimeMillis() - lastCatalogFetchAt > CATALOG_POLL_MS) refreshCatalog(force = true)
             }
@@ -1400,6 +1522,11 @@ class KitchenSyncRepository private constructor(
     companion object {
         private const val CATALOG_MIN_INTERVAL_MS = 2_000L
         private const val CATALOG_POLL_MS = 30_000L
+        private const val FOREGROUND_POLL_MS = 3_000L
+        /** Off screen, a watch relies mostly on realtime pushes and polls only every 15 s. */
+        private const val WATCH_BACKGROUND_POLL_MS = 15_000L
+        const val WATCH_CODE_LENGTH = 6
+        private const val KEY_DEVICE_ID = "device_id"
         private const val PREFS_NAME = "kitchensync360_prefs"
         private const val LOCAL_STORE_FILENAME = "kitchensync360_local_store_v1.json"
 

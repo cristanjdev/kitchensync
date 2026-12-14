@@ -49,6 +49,22 @@ data class AuthUserDto(
     val email: String = ""
 )
 
+/**
+ * Answer of the `watch_sign_in` database function. On a right code it carries the waiter's email
+ * and a one-time password, which are traded for a session straight away and never stored.
+ */
+@Serializable
+data class WatchCodeExchange(
+    val ok: Boolean = false,
+    val error: String? = null,
+    val email: String? = null,
+    val password: String? = null,
+    @SerialName("retry_after_seconds") val retryAfterSeconds: Long? = null
+) {
+    // The password must never reach logs or crash reports.
+    override fun toString(): String = "WatchCodeExchange(ok=$ok, error=$error, retryAfterSeconds=$retryAfterSeconds)"
+}
+
 @Serializable
 private data class SupabaseErrorPayload(
     val message: String? = null,
@@ -166,6 +182,29 @@ class SupabaseClientService(
                     ?: throw IllegalStateException("No profile record found in public.profiles for ${session.user.email}")
 
                 session to profile
+            }
+        }
+
+    /**
+     * Checks a waiter's 6-digit watch code before anyone is signed in, so the request carries only
+     * the publishable key (no Authorization header). Rate limiting happens in the database.
+     */
+    suspend fun exchangeWatchCode(code: String, deviceId: String): Result<WatchCodeExchange> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                check(isConfigured()) { "Supabase URL and publishable key are not configured." }
+                val payload = buildJsonObject {
+                    put("p_code", code)
+                    put("p_device", deviceId)
+                }.toString()
+                val request = Request.Builder()
+                    .url("$baseUrl/rest/v1/rpc/watch_sign_in")
+                    .header("apikey", publishableKey)
+                    .header("Content-Type", "application/json")
+                    .header("Accept", "application/json")
+                    .post(payload.toRequestBody(jsonMediaType))
+                    .build()
+                executeJson<WatchCodeExchange>(request)
             }
         }
 

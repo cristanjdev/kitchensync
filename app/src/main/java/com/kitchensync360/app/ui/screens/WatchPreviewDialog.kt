@@ -135,6 +135,9 @@ fun WatchPreviewDialog(
                                 snapshot = snapshot,
                                 isRound = true,
                                 onSignInAsWaiter = null,
+                                // The preview opens for a signed-in waiter, so the code pad never shows here.
+                                onSubmitCode = {},
+                                onClearCodeError = {},
                                 onAcknowledgeOrder = onAcknowledgeOrder,
                                 onMarkPickedUp = onMarkPickedUp,
                                 onRefresh = onRefresh,

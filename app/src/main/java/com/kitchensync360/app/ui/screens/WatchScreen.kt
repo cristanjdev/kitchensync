@@ -3,6 +3,9 @@ package com.kitchensync360.app.ui.screens
 import android.content.Context
 import android.content.pm.PackageManager
 import android.content.res.Configuration
+import android.os.Build
+import android.view.HapticFeedbackConstants
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -23,6 +26,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
@@ -33,6 +37,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.GenericShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Backspace
 import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.NotificationsOff
@@ -44,6 +49,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -61,14 +67,18 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.kitchensync360.app.data.KitchenSyncRepository
 import com.kitchensync360.app.data.RepositorySnapshot
+import com.kitchensync360.app.data.WatchCodeState
 import com.kitchensync360.app.model.AppRole
 import com.kitchensync360.app.model.ConnectionMode
 import com.kitchensync360.app.model.OrderStatus
@@ -86,6 +96,7 @@ import com.kitchensync360.app.ui.theme.KsTextMuted
 import com.kitchensync360.app.ui.theme.KsTextPrimary
 import com.kitchensync360.app.ui.theme.KsTextSecondary
 import kotlin.math.asin
+import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -138,8 +149,12 @@ private val DomeShape = GenericShape { size, _ ->
 fun WatchScreen(
     snapshot: RepositorySnapshot,
     isRound: Boolean,
-    /** Null in release builds: there is no one-tap demo sign-in, so the watch asks to sign in on the phone. */
+    /** Debug builds only: one-tap sign-in with the demo waiter account. Null in release and the phone's preview. */
     onSignInAsWaiter: (() -> Unit)?,
+    /** Sends a complete 6-digit waiter code. */
+    onSubmitCode: (code: String) -> Unit,
+    /** Clears "Wrong Code" and similar once the waiter starts typing again. */
+    onClearCodeError: () -> Unit,
     onAcknowledgeOrder: (orderId: String) -> Unit,
     onMarkPickedUp: (orderId: String) -> Unit,
     onRefresh: () -> Unit,
@@ -169,20 +184,16 @@ fun WatchScreen(
         val banner = snapshot.bannerMessage?.takeIf { it.isNotBlank() && snapshot.bannerIsError }
 
         when {
-            user == null -> WatchPage(scale, GreenAccent, topLabel = connection?.first, topLabelColor = connection?.second) {
-                Dome(scale, GreenAccent) { DomeHeadline("Waiter", scale) }
-                StatusLabel(
-                    text = banner ?: if (onSignInAsWaiter != null) "Sign In for Alerts" else "Sign In on Phone",
-                    color = if (banner != null) KsRedText else KsTextSecondary,
-                    scale = scale,
-                    onClick = if (banner != null) onDismissBanner else null
-                )
-                ActionSlot(scale) {
-                    if (onSignInAsWaiter != null) {
-                        PillButton("Sign In", GreenAccent, scale.buttonWidth, scale, onClick = onSignInAsWaiter)
-                    }
-                }
-            }
+            user == null -> CodeSignInPage(
+                scale = scale,
+                codeState = snapshot.watchCode,
+                now = now,
+                banner = banner,
+                onSubmitCode = onSubmitCode,
+                onClearCodeError = onClearCodeError,
+                onDismissBanner = onDismissBanner,
+                onDemoSignIn = onSignInAsWaiter
+            )
 
             user.appRole != AppRole.WAITER -> WatchPage(scale, NeutralAccent, topLabel = null) {
                 Dome(scale, NeutralAccent) { DomeHeadline("Waiters Only", scale) }
@@ -228,12 +239,8 @@ fun WatchScreen(
                             onSignOut = onSignOut
                         )
 
-                        expired -> SessionExpiredPage(
-                            scale = scale,
-                            signingIn = snapshot.syncStatus == SyncStatus.SYNCING,
-                            onSignIn = onSignInAsWaiter,
-                            onSignOut = onSignOut
-                        )
+                        // "Sign In Again" signs out on this watch, which brings back the code pad.
+                        expired -> SessionExpiredPage(scale = scale, onSignInAgain = onSignOut)
 
                         empty -> AllClearPage(
                             scale = scale,
@@ -652,6 +659,213 @@ private fun AllClearPage(
 }
 
 /**
+ * Sign-in: the waiter types their 6-digit code, which is sent on the sixth digit. A status line,
+ * six dots for the digits typed, then a 3x4 number pad sized to fit inside a round screen.
+ * Debug builds put a one-tap "Demo" key in the pad's empty corner.
+ */
+@Composable
+private fun CodeSignInPage(
+    scale: WatchScale,
+    codeState: WatchCodeState,
+    now: Long,
+    banner: String?,
+    onSubmitCode: (String) -> Unit,
+    onClearCodeError: () -> Unit,
+    onDismissBanner: () -> Unit,
+    onDemoSignIn: (() -> Unit)?
+) {
+    val codeLength = KitchenSyncRepository.WATCH_CODE_LENGTH
+    var digits by remember { mutableStateOf("") }
+    val view = LocalView.current
+    val shake = remember { Animatable(0f) }
+
+    val lockedUntil = (codeState as? WatchCodeState.TooManyTries)?.untilEpochMillis
+    val locked = lockedUntil != null && now < lockedUntil
+    val checking = codeState == WatchCodeState.Checking
+    val failed = codeState as? WatchCodeState.Failed
+
+    LaunchedEffect(codeState) {
+        when (codeState) {
+            WatchCodeState.Wrong -> {
+                view.performHapticFeedback(
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) HapticFeedbackConstants.REJECT
+                    else HapticFeedbackConstants.LONG_PRESS
+                )
+                for (offset in listOf(9f, -9f, 6f, -6f, 3f, 0f)) shake.animateTo(offset, tween(45))
+                digits = ""
+            }
+            is WatchCodeState.Failed, is WatchCodeState.TooManyTries -> digits = ""
+            else -> Unit
+        }
+    }
+
+    val (label, labelColor) = when {
+        checking -> "Signing In…" to KsTextSecondary
+        locked -> "Too Many Tries" to KsRedText
+        codeState == WatchCodeState.Wrong -> "Wrong Code" to KsRedText
+        failed != null -> failed.label to KsRedText
+        banner != null -> "Sign-In Failed" to KsRedText
+        else -> "Enter Your Code" to KsTextSecondary
+    }
+    val accent = if (labelColor == KsRedText) RedAccent else GreenAccent
+    val keysEnabled = !checking && !locked
+
+    val press: (Char) -> Unit = { digit ->
+        if (keysEnabled && digits.length < codeLength) {
+            if (codeState != WatchCodeState.Idle) onClearCodeError()
+            if (banner != null) onDismissBanner()
+            view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+            digits += digit
+            if (digits.length == codeLength) onSubmitCode(digits)
+        }
+    }
+    val backspace: () -> Unit = {
+        if (keysEnabled && digits.isNotEmpty()) {
+            view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+            digits = digits.dropLast(1)
+        }
+    }
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        EdgeRing(scale, accent, pulse = false)
+        Column(
+            modifier = Modifier.fillMaxSize(),
+            verticalArrangement = Arrangement.Center,
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Box(
+                modifier = Modifier
+                    .height(scale.dp(14f))
+                    .then(if (banner != null && labelColor == KsRedText) Modifier.clickable(onClick = onDismissBanner) else Modifier),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = label.uppercase(),
+                    color = labelColor,
+                    fontSize = scale.sp(10.5f),
+                    fontWeight = FontWeight.SemiBold,
+                    letterSpacing = scale.sp(1.5f),
+                    maxLines = 1
+                )
+            }
+            Spacer(modifier = Modifier.height(scale.dp(6f)))
+            Box(modifier = Modifier.height(scale.dp(14f)), contentAlignment = Alignment.Center) {
+                if (locked) {
+                    val secondsLeft = (((lockedUntil ?: now) - now) / 1000).coerceAtLeast(1)
+                    Text(
+                        text = if (secondsLeft >= 60) "Try Again in ${(secondsLeft + 59) / 60} Min" else "Try Again in ${secondsLeft}s",
+                        color = KsTextSecondary,
+                        fontSize = scale.sp(11f),
+                        maxLines = 1
+                    )
+                } else {
+                    val dotPulse = if (checking) {
+                        rememberInfiniteTransition(label = "codeDots").animateFloat(
+                            initialValue = 1f,
+                            targetValue = 0.3f,
+                            animationSpec = infiniteRepeatable(tween(500), RepeatMode.Reverse),
+                            label = "codeDotsAlpha"
+                        ).value
+                    } else {
+                        1f
+                    }
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(scale.dp(8f)),
+                        modifier = Modifier.offset { IntOffset((shake.value * density).roundToInt(), 0) }
+                    ) {
+                        repeat(codeLength) { index ->
+                            val filled = index < digits.length || checking
+                            Box(
+                                modifier = Modifier
+                                    .size(scale.dp(9f))
+                                    .clip(CircleShape)
+                                    .background(if (filled) accent.text.copy(alpha = dotPulse) else Color.Transparent)
+                                    .border(1.dp, if (filled) Color.Transparent else Color.White.copy(alpha = 0.35f), CircleShape)
+                            )
+                        }
+                    }
+                }
+            }
+            Spacer(modifier = Modifier.height(scale.dp(9f)))
+            Column(verticalArrangement = Arrangement.spacedBy(scale.dp(5f))) {
+                listOf("123", "456", "789").forEach { row ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(scale.dp(7f))) {
+                        row.forEach { digit ->
+                            PadKey(scale, enabled = keysEnabled, contentDescription = digit.toString(), onClick = { press(digit) }) {
+                                PadDigit(digit, scale)
+                            }
+                        }
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(scale.dp(7f))) {
+                    if (onDemoSignIn != null) {
+                        PadKey(scale, enabled = !checking, contentDescription = "Demo Sign-In", subtle = true, onClick = onDemoSignIn) {
+                            Text("Demo", color = KsTextSecondary, fontSize = scale.sp(10.5f), fontWeight = FontWeight.SemiBold, maxLines = 1)
+                        }
+                    } else {
+                        Spacer(modifier = Modifier.size(width = scale.dp(PAD_KEY_WIDTH), height = scale.dp(PAD_KEY_HEIGHT)))
+                    }
+                    PadKey(scale, enabled = keysEnabled, contentDescription = "0", onClick = { press('0') }) {
+                        PadDigit('0', scale)
+                    }
+                    PadKey(scale, enabled = keysEnabled && digits.isNotEmpty(), contentDescription = "Delete", subtle = true, onClick = backspace) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.Backspace,
+                            contentDescription = null,
+                            tint = KsTextSecondary,
+                            modifier = Modifier.size(scale.dp(17f))
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+private const val PAD_KEY_WIDTH = 39f
+private const val PAD_KEY_HEIGHT = 31f
+
+@Composable
+private fun PadKey(
+    scale: WatchScale,
+    enabled: Boolean,
+    contentDescription: String,
+    subtle: Boolean = false,
+    onClick: () -> Unit,
+    content: @Composable () -> Unit
+) {
+    val shape = RoundedCornerShape(50)
+    Box(
+        modifier = Modifier
+            .size(width = scale.dp(PAD_KEY_WIDTH), height = scale.dp(PAD_KEY_HEIGHT))
+            .clip(shape)
+            .background(
+                Brush.verticalGradient(
+                    if (subtle) listOf(Color.White.copy(alpha = 0.06f), Color.White.copy(alpha = 0.02f))
+                    else listOf(Color.White.copy(alpha = 0.15f), Color.White.copy(alpha = 0.05f))
+                ),
+                alpha = if (enabled) 1f else 0.4f
+            )
+            .border(1.dp, Color.White.copy(alpha = if (subtle) 0.10f else 0.18f), shape)
+            .clickable(enabled = enabled, onClickLabel = contentDescription, onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        content()
+    }
+}
+
+@Composable
+private fun PadDigit(digit: Char, scale: WatchScale) {
+    Text(
+        text = digit.toString(),
+        color = KsTextPrimary,
+        fontSize = scale.sp(17f),
+        fontWeight = FontWeight.SemiBold,
+        maxLines = 1
+    )
+}
+
+/**
  * Shown instead of the queue when the server has rejected this watch's sign-in. A quiet
  * "All Clear" would be wrong here: no new orders can arrive, so the page is loud (pulsing
  * red ring) and puts the fix on the one button.
@@ -659,10 +873,7 @@ private fun AllClearPage(
 @Composable
 private fun SessionExpiredPage(
     scale: WatchScale,
-    signingIn: Boolean,
-    /** Null in release builds and the phone's preview: the watch has no one-tap sign-in there. */
-    onSignIn: (() -> Unit)?,
-    onSignOut: () -> Unit
+    onSignInAgain: () -> Unit
 ) {
     Box(modifier = Modifier.fillMaxSize()) {
         EdgeRing(scale, RedAccent, pulse = true)
@@ -697,18 +908,13 @@ private fun SessionExpiredPage(
                 maxLines = 1
             )
             Spacer(modifier = Modifier.height(scale.dp(12f)))
-            if (onSignIn != null) {
-                PillButton(
-                    text = if (signingIn) "Signing In…" else "Sign In Again",
-                    accent = GreenAccent,
-                    width = scale.side * 0.56f,
-                    scale = scale,
-                    enabled = !signingIn,
-                    onClick = onSignIn
-                )
-            } else {
-                PillButton("Sign Out", NeutralAccent, scale.buttonWidth, scale, subtle = true, onClick = onSignOut)
-            }
+            PillButton(
+                text = "Sign In Again",
+                accent = GreenAccent,
+                width = scale.side * 0.56f,
+                scale = scale,
+                onClick = onSignInAgain
+            )
         }
     }
 }

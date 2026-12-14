@@ -3,6 +3,7 @@ package com.kitchensync360.app
 import androidx.compose.foundation.layout.size
 import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -98,8 +99,11 @@ import com.kitchensync360.app.ui.theme.KsTextSecondary
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        // Keep phone awake during live presentation and watch bridging
-        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        // A phone stays awake as a live order screen. A watch lets its screen sleep as usual:
+        // order alerts keep arriving through LiveAlertService while it is off.
+        if (!packageManager.hasSystemFeature(PackageManager.FEATURE_WATCH)) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
 
         val repository = KitchenSyncRepository.getInstance(applicationContext)
 
@@ -139,8 +143,11 @@ private fun KitchenSyncAppRoot(
     // Refresh permission and snapshot on foreground resume
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) {
-                repository.refreshNotificationPermissionState()
+            when (event) {
+                Lifecycle.Event.ON_START -> repository.setAppInForeground(true)
+                Lifecycle.Event.ON_RESUME -> repository.refreshNotificationPermissionState()
+                Lifecycle.Event.ON_STOP -> repository.setAppInForeground(false)
+                else -> Unit
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -171,28 +178,7 @@ private fun KitchenSyncAppRoot(
         }
     }
 
-    val configuration = LocalConfiguration.current
-    if (isWatchLayout(context, configuration)) {
-        val waiterPreset = PresetAccounts.accounts.first { it.role == AppRole.WAITER }
-        WatchScreen(
-            snapshot = snapshot,
-            isRound = configuration.isScreenRound,
-            // Debug builds: one-tap demo sign-in on the watch. Release: staff sign in on the phone.
-            onSignInAsWaiter = if (BuildConfig.DEMO_TOOLS) {
-                { repository.signInWithPreset(waiterPreset) }
-            } else {
-                null
-            },
-            onAcknowledgeOrder = { orderId -> repository.acknowledgeOrder(orderId) },
-            onMarkPickedUp = { orderId -> repository.markOrderPickedUp(orderId) },
-            onRefresh = { repository.manualReconnectAndRefresh() },
-            onSignOut = { repository.signOut() },
-            onDismissBanner = { repository.clearBanner() }
-        )
-        return
-    }
-
-    // Phones only: while a waiter is signed in, a foreground service keeps the live connection
+    // Phone and watch: while a waiter is signed in, a foreground service keeps the live connection
     // open so order alerts keep coming with the app closed or the screen off.
     val keepAlertsInBackground = LiveAlertService.shouldRun(snapshot)
     LaunchedEffect(keepAlertsInBackground) {
@@ -201,6 +187,29 @@ private fun KitchenSyncAppRoot(
         } else {
             LiveAlertService.stop(context.applicationContext)
         }
+    }
+
+    val configuration = LocalConfiguration.current
+    if (isWatchLayout(context, configuration)) {
+        val waiterPreset = PresetAccounts.accounts.first { it.role == AppRole.WAITER }
+        WatchScreen(
+            snapshot = snapshot,
+            isRound = configuration.isScreenRound,
+            // Waiters sign in with their 6-digit code. Debug builds also get a one-tap demo key.
+            onSignInAsWaiter = if (BuildConfig.DEMO_TOOLS) {
+                { repository.signInWithPreset(waiterPreset) }
+            } else {
+                null
+            },
+            onSubmitCode = { code -> repository.signInWithWatchCode(code) },
+            onClearCodeError = { repository.clearWatchCodeError() },
+            onAcknowledgeOrder = { orderId -> repository.acknowledgeOrder(orderId) },
+            onMarkPickedUp = { orderId -> repository.markOrderPickedUp(orderId) },
+            onRefresh = { repository.manualReconnectAndRefresh() },
+            onSignOut = { repository.signOut() },
+            onDismissBanner = { repository.clearBanner() }
+        )
+        return
     }
 
     Box(

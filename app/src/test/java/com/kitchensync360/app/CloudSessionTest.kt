@@ -9,6 +9,8 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.BufferedInputStream
@@ -18,6 +20,7 @@ import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.concurrent.thread
 
 /**
@@ -131,6 +134,60 @@ class CloudSessionTest {
                 client.restoreSession("expired", "expired-refresh", 0)
                 assertTrue(client.acknowledgeOrder("order-1").isFailure)
                 assertEquals(0, writes.get())
+            } finally {
+                scope.cancel()
+            }
+        }
+    }
+
+    @Test
+    fun `watch code is checked with only the publishable key and its password never prints`() = runBlocking {
+        val authHeader = AtomicReference<String?>("unset")
+        val apiKey = AtomicReference<String?>()
+        val sentBody = AtomicReference<String>()
+        StubHttpServer { path, headers, body ->
+            if (path == "/rest/v1/rpc/watch_sign_in") {
+                authHeader.set(headers["authorization"])
+                apiKey.set(headers["apikey"])
+                sentBody.set(body)
+                200 to """{"ok":true,"email":"waiter@example.com","password":"one-time-secret"}"""
+            } else {
+                404 to "{}"
+            }
+        }.use { server ->
+            val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+            try {
+                val client = SupabaseClientService(scope)
+                client.configure(server.baseUrl, "publishable-test")
+                val result = client.exchangeWatchCode("482913", "SM-R870 3f2a9c1d").getOrThrow()
+                assertTrue(result.ok)
+                assertEquals("waiter@example.com", result.email)
+                assertEquals("one-time-secret", result.password)
+                assertNull(authHeader.get())
+                assertEquals("publishable-test", apiKey.get())
+                assertTrue(sentBody.get().contains("\"p_code\":\"482913\""))
+                assertTrue(sentBody.get().contains("\"p_device\":\"SM-R870 3f2a9c1d\""))
+                assertFalse(result.toString().contains("one-time-secret"))
+            } finally {
+                scope.cancel()
+            }
+        }
+    }
+
+    @Test
+    fun `too many wrong codes comes back with the wait time`() = runBlocking {
+        StubHttpServer { _, _, _ ->
+            200 to """{"ok":false,"error":"too_many_tries","retry_after_seconds":540}"""
+        }.use { server ->
+            val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+            try {
+                val client = SupabaseClientService(scope)
+                client.configure(server.baseUrl, "publishable-test")
+                val result = client.exchangeWatchCode("000000", "test").getOrThrow()
+                assertFalse(result.ok)
+                assertEquals("too_many_tries", result.error)
+                assertEquals(540L, result.retryAfterSeconds)
+                assertNull(result.password)
             } finally {
                 scope.cancel()
             }
